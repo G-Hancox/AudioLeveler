@@ -257,3 +257,8 @@
 /* While the EQ is Off, the selected preset stays readable in both themes */
 #audioLeveler .al-eq-disabled .btn-success:disabled {opacity: 1; color: var(--bs-success-text-emphasis);
     background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle)}
+
+/* ON AIR blinks while FPP restarts its audio */
+@keyframes al-onair-blink { 0%, 100% { opacity: 1 } 50% { opacity: .35 } }
+#audioLeveler .al-onair-blink {animation: al-onair-blink 1s ease-in-out infinite}
+@media (prefers-reduced-motion: reduce) { #audioLeveler .al-onair-blink {animation: none; opacity: .6} }

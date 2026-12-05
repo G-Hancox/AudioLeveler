@@ -1494,6 +1494,7 @@
             el.innerHTML =
                 '<div id="alEqStatus" class="d-flex flex-wrap align-items-center gap-2 rounded border bg-body-tertiary px-3 py-2 mb-3"></div>' +
                 '<div id="alEqConfirm" class="alert alert-warning small d-none"></div>' +
+                '<div id="alEqRestart" class="alert small d-none d-flex align-items-center gap-2" role="status" aria-live="polite"></div>' +
                 '<fieldset id="alEqBody" class="al-eq-body">' +
                 '<div id="alEqOffNote" class="small text-body-secondary mb-2 d-none">Pick <b>Preview</b> to adjust the EQ and hear it here in your browser.</div>' +
                 '<div class="small fw-semibold text-body-secondary text-uppercase mb-1">Presets</div>' +
@@ -1781,8 +1782,8 @@
             tip = eq.mode === 'try' ? 'Preview: in your browser only, not on air. Your pick is kept for when you go Live.' : 'The EQ is off.';
         } else if (eq.rebootPending) {
             tip = 'Not on air yet: reboot FPP to finish. Your pick is kept.';
-        } else if (eq.saving || eq.applying) {
-            tip = eq.applying ? 'Save & Apply: FPP\'s audio and FPPD are restarting…' : 'Saving…';
+        } else if (eq.saving || eq.applying || eq.restarting) {
+            tip = eq.applying || eq.restarting ? 'FPP\'s audio and FPPD are restarting…' : 'Saving…';
         } else if (eqDirty() || eq.saveTimer || eqNeedsFpp()) {
             lit = 'amber';
             tip = 'On air, but not saved in FPP yet: after a reboot FPP plays its saved EQ. Press Save & Apply to keep this one (it restarts FPP\'s audio and FPPD).';
@@ -1792,18 +1793,68 @@
         }
         el.classList.toggle('al-onair-lit', lit === 'green');
         el.classList.toggle('al-onair-amber', lit === 'amber');
+        el.classList.toggle('al-onair-blink', !!(eq.applying || eq.restarting));
         el.title = tip;
         el.setAttribute('aria-label', tip);
         var btn = $id('alEqApply');
         if (btn) {
             var due = !eq.rebootPending && (eqNeedsFpp() || eqDirty() || !!eq.saveTimer);
-            btn.disabled = eq.applying || eq.saving || !due;
+            btn.disabled = eq.applying || eq.restarting || eq.saving || !due;
             btn.classList.toggle('btn-warning', due);
             btn.classList.toggle('btn-outline-secondary', !due);
             btn.innerHTML = eq.applying ? 'Applying&hellip;' : !due ? 'Saved in FPP'
                 : eq.applyAfterShow ? '&#10003; Saves after the show'
                 : '<b>Save &amp; Apply</b>';
         }
+    }
+
+    /* While FPP restarts its audio and fppd (Save & Apply, going Live or Off):
+       a banner with a spinner and the seconds so far, and the ON AIR lamp
+       blinking, until fppd answers again. fppd's status is read the same way
+       the page already polls it. */
+    function eqRestartBanner(html, kind) {
+        var b = $id('alEqRestart');
+        if (!b) { return; }
+        b.classList.remove('d-none', 'alert-warning', 'alert-success', 'alert-danger');
+        b.classList.add('alert-' + (kind || 'warning'));
+        b.innerHTML = html;
+    }
+
+    function eqWatchRestart(what) {
+        var started = Date.now(), sawDown = false;
+        eq.restarting = true;
+        clearInterval(eq.restartTimer);
+        var tick = function () {
+            var secs = Math.round((Date.now() - started) / 1000);
+            eqRestartBanner('<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> ' +
+                '<span><b>FPP is restarting</b> its audio and FPPD after ' + what + ' &middot; ' + secs + ' s. ' +
+                'The sound comes back by itself in a few seconds.</span>');
+            fetch('/api/fppd/status', { cache: 'no-store' }).then(function (r) {
+                if (!r.ok) { throw new Error('down'); }
+                return r.json();
+            }).then(function (st) {
+                if (!st || !st.status_name || st.status_name === 'stopped') { sawDown = true; return; }
+                // Back: fppd answered after it went away, or long enough that
+                // it restarted between two looks.
+                if (sawDown || Date.now() - started > 8000) { done(true); }
+            }).catch(function () { sawDown = true; });
+            if (Date.now() - started > 120000) { done(false); }
+        };
+        var done = function (ok) {
+            clearInterval(eq.restartTimer);
+            eq.restartTimer = null;
+            eq.restarting = false;
+            renderEq();
+            if (ok) {
+                eqRestartBanner('<span aria-hidden="true">&#10003;</span> <span><b>FPP is back.</b> The audio restarted and the EQ is on air.</span>', 'success');
+                setTimeout(function () { if (!eq.restarting) { $id('alEqRestart') && $id('alEqRestart').classList.add('d-none'); } }, 6000);
+            } else {
+                eqRestartBanner('<span><b>FPP is taking a while to come back.</b> Check its Status page; if it stays stopped, restart FPPD from there.</span>', 'danger');
+            }
+        };
+        renderEq();
+        tick();
+        eq.restartTimer = setInterval(tick, 1000);
     }
 
     // Save & Apply: only on a click, and it says what it does first.
@@ -1912,6 +1963,7 @@
                     eqFlush(false);
                     eq.applying = true;
                     renderEq();
+                    eqRestartBanner('<span class="spinner-border spinner-border-sm" aria-hidden="true"></span> <span><b>Saving the EQ into FPP</b>&hellip;</span>');
                     (eq.saving ? new Promise(function (r) { setTimeout(r, 1200); }) : Promise.resolve()).then(function () {
                         return api('POST', 'eq/save', eqSaveBody());
                     }).then(function () {
@@ -1920,7 +1972,11 @@
                         eq.saved = eq.gains.slice();
                         if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
                         toast('EQ saved to FPP: ' + eqPresetName(eq.saved) + '. FPP\'s audio is restarting.');
-                    }).catch(function (ex) { toast(ex.message, false); }).then(function () {
+                        eq.applying = false;
+                        eqWatchRestart('Save &amp; Apply');
+                    }).catch(function (ex) {
+                        toast(ex.message, false);
+                        $id('alEqRestart').classList.add('d-none');
                         eq.applying = false;
                         renderEq();
                     });
@@ -1935,6 +1991,7 @@
                         : (j.keptChanges ? 'The EQ is out of FPP\'s audio settings; your other Audio Output changes stay.' : 'FPP\'s audio settings are back as they were.') +
                           (j.reboot ? ' Reboot FPP to finish.' : ''));
                     if (what === 'off') { eq.mode = target === 'try' ? 'try' : 'off'; }
+                    eqWatchRestart(what === 'on' ? 'going Live' : 'taking the EQ off');
                 }).catch(function (ex) { toast(ex.message, false); }).then(function () {
                     eq.busy = false;
                     return loadEq();
