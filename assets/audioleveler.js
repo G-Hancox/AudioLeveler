@@ -1800,10 +1800,9 @@
             btn.disabled = eq.applying || eq.saving || !due;
             btn.classList.toggle('btn-warning', due);
             btn.classList.toggle('btn-outline-secondary', !due);
-            var playing = eq.showRunning || (player.mode === 'show' && player.name);
             btn.innerHTML = eq.applying ? 'Applying&hellip;' : !due ? 'Saved in FPP'
                 : eq.applyAfterShow ? '&#10003; Saves after the show'
-                : playing ? '<b>Save &amp; Apply after the show</b>' : '<b>Save &amp; Apply</b>';
+                : '<b>Save &amp; Apply</b>';
         }
     }
 
@@ -1813,14 +1812,18 @@
         if (eq.applyAfterShow) {
             c.innerHTML = '<b>Saving after the show.</b> When the show stops, FPP\'s audio and FPPD restart for a few seconds and the EQ on air then is saved in FPP. ' +
                 'Any pick you make before then is the one saved.' +
-                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button> ' +
+                ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button>' +
+                '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="unafter">Don\'t save after the show</button></div>';
         } else if (eq.showRunning || (player.mode === 'show' && player.name)) {
             // Nothing restarts mid-show. FPP may also restart a scheduled
             // playlist that's stopped by hand, so it can wait for the end.
-            c.innerHTML = '<b>Save &amp; Apply after the show?</b> Something is playing, and Save &amp; Apply restarts FPP\'s audio and FPPD, so it waits: ' +
-                'when the show stops (and no other scheduled show is about to start), the EQ on air then is saved in FPP. You don\'t need to stay on this page.' +
-                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="after">Save &amp; Apply after the show</button> ' +
+            c.innerHTML = '<b>Something is playing' + (eq.playingName ? ' (' + esc(eq.playingName) + ')' : '') + '.</b> Save &amp; Apply restarts FPP\'s audio and FPPD. ' +
+                '<b>Now</b>: the music stops for a few seconds, then FPP starts the scheduled playlist again from the top. ' +
+                '<b>After the show</b>: it waits until this playlist ends, then saves by itself (you don\'t need to stay on this page); ' +
+                'off-hours music that starts after it may hiccup for a few seconds.' +
+                ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="after">Save &amp; Apply after the show</button>' +
+                '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         } else {
             c.innerHTML = '<b>Save &amp; Apply?</b> This EQ goes into FPP\'s Audio Output settings so it stays after a reboot. ' +
@@ -1905,14 +1908,14 @@
                     }).catch(function (ex) { toast(ex.message, false); }).then(renderEq);
                     return;
                 }
-                if (what === 'apply') {
+                if (what === 'apply' || what === 'applynow') {
                     eqFlush(false);
                     eq.applying = true;
                     renderEq();
                     (eq.saving ? new Promise(function (r) { setTimeout(r, 1200); }) : Promise.resolve()).then(function () {
                         return api('POST', 'eq/save', eqSaveBody());
                     }).then(function () {
-                        return api('POST', 'eq/apply', {});
+                        return api('POST', 'eq/apply', what === 'applynow' ? { force: true } : {});
                     }).then(function (j) {
                         eq.saved = eq.gains.slice();
                         if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }

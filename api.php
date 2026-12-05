@@ -1550,12 +1550,15 @@ function AudioLevelerEqState()
 // would be back.
 define('AUDIOLEVELER_EQ_RESTART_SECONDS', 180);
 
-function AudioLevelerEqRestartBlocker($st)
+// $allowPlaying: the operator chose to interrupt what's playing (Save &
+// Apply now), or the playlist a Save & Apply after the show waited for has
+// ended. A scheduled show about to start still blocks it.
+function AudioLevelerEqRestartBlocker($st, $allowPlaying = false)
 {
     if ($st === null) {
         return 'FPPD isn\'t running, so FPP\'s audio can\'t be changed right now.';
     }
-    if ($st['status_name'] !== 'idle') {
+    if ($st['status_name'] !== 'idle' && !$allowPlaying) {
         return 'Something is playing in FPP. This restarts FPP\'s audio and FPPD, so stop it first.';
     }
     $next = isset($st['scheduler']['nextPlaylist']['scheduledStartTime']) ? intval($st['scheduler']['nextPlaylist']['scheduledStartTime']) : 0;
@@ -1732,7 +1735,7 @@ function AudioLevelerEqOnLocked()
 function AudioLevelerEqForget($d)
 {
     $d['on'] = false;
-    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains'], $d['prevMemberEq'], $d['wroteShape'], $d['applyAfterShow']);
+    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains'], $d['prevMemberEq'], $d['wroteShape'], $d['applyAfterShow'], $d['applyAfterPlaylist']);
     return $d;
 }
 
@@ -1892,9 +1895,15 @@ function AudioLevelerEqApply()
             }
             if (!empty($body['after'])) {
                 $d['applyAfterShow'] = time();
+                // The playlist to wait for: once it's no longer the one playing,
+                // the save runs, even if the next scheduled playlist (off-hours
+                // music, say) has already started.
+                $st = AudioLevelerFppStatus();
+                $d['applyAfterPlaylist'] = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist'])
+                    ? (string) $st['current_playlist']['playlist'] : '';
                 AudioLevelerLog('Audio EQ: Save & Apply asked for after the show. Asked from ' . AudioLevelerCaller());
             } else {
-                unset($d['applyAfterShow']);
+                unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
             }
             AudioLevelerSaveEqData($d);
             return json(array('status' => 'OK', 'applyAfterShow' => !empty($d['applyAfterShow'])));
@@ -1905,13 +1914,30 @@ function AudioLevelerEqApply()
     if (isset($settings['rebootFlag']) && intval($settings['rebootFlag']) === 1) {
         return AudioLevelerError(409, 'Reboot FPP first: it finishes the last audio change, and the EQ is saved after that.');
     }
-    if ($e = AudioLevelerEqNeedsIdle()) {
-        return $e;
+    $st = AudioLevelerFppStatus();
+    $allowPlaying = !empty($body['force']);
+    if (!empty($body['afterRun'])) {
+        // From bin/eq_apply_after.sh: only for a pending request, and only once
+        // the playlist it waited for isn't playing any more.
+        $d = AudioLevelerEqData();
+        if (empty($d['applyAfterShow'])) {
+            return json(array('status' => 'OK', 'nothing' => true));
+        }
+        $waited = isset($d['applyAfterPlaylist']) ? $d['applyAfterPlaylist'] : '';
+        $cur = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist']) ? (string) $st['current_playlist']['playlist'] : '';
+        if ($waited !== '' && $cur === $waited) {
+            return AudioLevelerError(409, 'The show is still playing.');
+        }
+        $allowPlaying = $waited !== '' && $cur !== AUDIOLEVELER_PREVIEW_PLAYLIST;
+    }
+    $why = AudioLevelerEqRestartBlocker($st, $allowPlaying);
+    if ($why !== '') {
+        return AudioLevelerError(409, $why);
     }
     $lock = AudioLevelerEqLock();
     try {
         $d = AudioLevelerEqData();
-        unset($d['applyAfterShow']);
+        unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
         if (!$d['on']) {
             return AudioLevelerError(409, 'The EQ isn\'t live.');
         }
@@ -1933,7 +1959,8 @@ function AudioLevelerEqApply()
         }
         AudioLevelerSaveEqData($d);
         list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups/apply', array());
-        AudioLevelerLog('Audio EQ Save & Apply: ' . implode(' / ', $d['gains']) . ' dB' . ($code === 200 ? '' : ' (FPP\'s apply answered ' . $code . ')') .
+        $playing = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist']) ? $st['current_playlist']['playlist'] : '';
+        AudioLevelerLog('Audio EQ Save & Apply' . ($playing !== '' ? ' (interrupting ' . $playing . ')' : '') . ': ' . implode(' / ', $d['gains']) . ' dB' . ($code === 200 ? '' : ' (FPP\'s apply answered ' . $code . ')') .
             '. Asked from ' . AudioLevelerCaller());
         return json(array('status' => 'OK', 'fppGains' => $d['fppGains']));
     } finally {

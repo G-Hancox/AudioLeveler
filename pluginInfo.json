@@ -43,7 +43,7 @@
 			},
 			{
 				"kind": "core-settings",
-				"what": "Audio EQ Live: sets Media Backend to Advanced, puts FPP's EQ on your card. Live, Off and Save & Apply restart FPPD (on click, not mid-show); reboot."
+				"what": "Audio EQ Live: sets Media Backend to Advanced, puts FPP's EQ on your card. Live, Off and Save & Apply restart FPPD, only when you click; reboot."
 			},
 			{
 				"kind": "core-settings",
