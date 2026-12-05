@@ -799,10 +799,13 @@
         api('GET', 'job').then(showJob).catch(function () { schedulePoll(); });
     }
 
+    // While the page is hidden (another browser tab, phone asleep) it asks
+    // FPP far less often; a running job is still followed, just slower.
     function schedulePoll() {
         clearTimeout(pollTimer);
-        pollTimer = setTimeout(poll, busy() ? 2000 : 15000);
+        pollTimer = setTimeout(poll, document.hidden ? (busy() ? 10000 : 60000) : (busy() ? 2000 : 15000));
     }
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) { schedulePoll(); } });
 
     function start(path, body) {
         $id('alResult').classList.add('d-none');
@@ -1331,6 +1334,7 @@
 
     // While the bar is up: can it play through the show, and has a show started?
     function pollShow() {
+        if (document.hidden && player.mode !== 'show') { return; }
         fetch('/api/fppd/status', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (st) {
             // Our own preview playlist is not a show.
             var ours = st && st.current_playlist && st.current_playlist.playlist === PREVIEW_PLAYLIST;
@@ -1470,7 +1474,8 @@
             eq.cardId = j.cardId || '';
             eq.groupId = j.groupId || 0;
             eq.kfmt = !!j.kfmt;
-            eq.showRunning = j.idle === false;
+            eq.fppdDown = j.fppdUp === false;
+            eq.showRunning = j.idle === false && !eq.fppdDown;
             if (!eqDirty()) { eq.gains = (j.gains || [0, 0, 0, 0, 0]).slice(); }
             eq.saved = (j.gains || [0, 0, 0, 0, 0]).slice();
             eq.preset = j.preset || 'flat';
@@ -1660,6 +1665,10 @@
         if (!eq.on && !eq.supported) {
             why('<b>Live isn\'t available on this FPP.</b> It needs FPP\'s PipeWire audio (FPP 10, Media Backend set to Simple or Advanced ' +
                 'under Settings &gt; Audio/Video). Preview still works here in your browser.');
+            return;
+        }
+        if (eq.restarting || eq.fppdDown) {
+            why('<b>FPP is restarting.</b> Wait until it\'s back (a few seconds), then try again.');
             return;
         }
         if (eq.showRunning || (player.mode === 'show' && player.name)) {
@@ -2070,9 +2079,11 @@
         eq.statusTimer = setInterval(function () {
             if (tab !== 'eq') { clearInterval(eq.statusTimer); eq.statusTimer = null; fppMeterSync(); return; }
             fppMeterSync();
+            if (document.hidden) { return; }   // nothing to show: don't ask FPP
             fetch('/api/fppd/status', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (st) {
                 var cur = st && st.current_playlist && st.current_playlist.playlist;
                 var was = eq.showRunning;
+                eq.fppdDown = false;
                 eq.showRunning = !!st && st.status_name !== 'idle' && cur !== PREVIEW_PLAYLIST;
                 eq.playingName = eq.showRunning ? (cur || '') : '';
                 if (was !== eq.showRunning) { renderEq(); }
@@ -2381,16 +2392,20 @@
     /* FPP's own meter of the card, while the EQ is live and this tab is on
        screen: the same meters FPP's Audio Mixer shows, asked for the same way
        (POST pipewire/audio/meters, re-posted every 3 s with a 6 s TTL, so
-       fppd stops metering by itself when the page goes away) and read from
-       FPP's status WebSocket, which FPP's own page script hands to
-       window.PWMixerOnLevels. Nothing meters while the tab is hidden or
-       you're on another tab. Levels are RMS on FPP's -60..0 dBFS scale. */
-    var fppMeter = { on: false, timer: null, node: '', level: null, at: 0, good: 0, since: 0, hooked: false };
+       fppd stops metering by itself within seconds of the page going away or
+       the tab changing; the plugin never posts an empty list, which would
+       clear another page's meters). The levels are read from fppd's status
+       WebSocket (/fppdws, documented in src/StatusWebSocket.cpp: frames
+       {"type":"snapshot","data":{"levels":{...}}}), on the page's own
+       connection opened with ?quiet=1 only while metering. Nothing meters
+       while the tab is hidden or you're on another tab. Levels are RMS on
+       FPP's -60..0 dBFS scale. */
+    var fppMeter = { on: false, timer: null, node: '', level: null, at: 0, good: 0, since: 0, ws: null, retry: null };
     document.addEventListener('visibilitychange', function () { fppMeterSync(); });
 
     function fppMeterWanted() {
         return tab === 'eq' && eq.on && !eq.rebootPending && !!eq.cardId && eq.groupId > 0 &&
-            !document.hidden && typeof window.startFppdWS === 'function';
+            !document.hidden && typeof window.WebSocket === 'function';
     }
 
     function fppMeterPost(nodes, ttl) {
@@ -2400,44 +2415,59 @@
         }).catch(function () { /* fppd down: no levels */ });
     }
 
+    function fppMeterLevel(levels) {
+        if (!fppMeter.on || !levels || typeof levels[fppMeter.node] !== 'number') { return; }
+        var v = levels[fppMeter.node], now = Date.now();
+        // fppd reports a meter that fell behind (a busy Pi) as silence, then
+        // catches up. A sudden drop to the floor right after real sound is
+        // that, not a quiet song: ride over it. Real silence still shows once
+        // it lasts.
+        if (v <= 0 && fppMeter.level > 0 && now - fppMeter.good < 1500) { return; }
+        fppMeter.level = v;
+        fppMeter.at = now;
+        if (v > 0) { fppMeter.good = now; }
+    }
+
+    function fppMeterConnect() {
+        if (!fppMeter.on || fppMeter.ws) { return; }
+        var ws;
+        try {
+            ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/fppdws?quiet=1');
+        } catch (e) { return; }
+        fppMeter.ws = ws;
+        ws.onmessage = function (evt) {
+            var msg;
+            try { msg = JSON.parse(evt.data); } catch (e) { return; }
+            if (msg && msg.type === 'snapshot' && msg.data && msg.data.levels) { fppMeterLevel(msg.data.levels); }
+        };
+        ws.onclose = function () {
+            if (fppMeter.ws === ws) { fppMeter.ws = null; }
+            // fppd restarting (Save & Apply): reconnect while still metering.
+            if (fppMeter.on) { clearTimeout(fppMeter.retry); fppMeter.retry = setTimeout(fppMeterConnect, 3000); }
+        };
+    }
+
     function fppMeterSync() {
         if (fppMeterWanted() === fppMeter.on) { meterSource(); return; }
         if (!fppMeter.on) {
-            if (!fppMeter.hooked) {
-                var prev = window.PWMixerOnLevels;
-                window.PWMixerOnLevels = function (levels) {
-                    if (fppMeter.on && levels && typeof levels[fppMeter.node] === 'number') {
-                        var v = levels[fppMeter.node], now = Date.now();
-                        // fppd reports a meter that fell behind (a busy Pi) as
-                        // silence, then catches up. A sudden drop to the floor
-                        // right after real sound is that, not a quiet song: ride
-                        // over it. Real silence still shows once it lasts.
-                        if (v <= 0 && fppMeter.level > 0 && now - fppMeter.good < 1500) { return pass(); }
-                        fppMeter.level = v;
-                        fppMeter.at = now;
-                        if (v > 0) { fppMeter.good = now; }
-                    }
-                    pass();
-                    function pass() { if (typeof prev === 'function') { prev(levels); } }
-                    return;
-                };
-                fppMeter.hooked = true;
-            }
             // The card's output after its EQ, named the way FPP's mixer names it.
             fppMeter.node = 'fpp_fx_g' + eq.groupId + '_' + String(eq.cardId).toLowerCase().replace(/[^a-z0-9_]/g, '_');
             fppMeter.on = true;
             fppMeter.level = null;
             fppMeter.since = Date.now();
+            fppMeterConnect();
             var sub = function () { fppMeterPost([{ name: fppMeter.node, sink: true }], 6000); };
             sub();
             fppMeter.timer = setInterval(sub, 3000);
             startMeter();
         } else {
             clearInterval(fppMeter.timer);
+            clearTimeout(fppMeter.retry);
             fppMeter.timer = null;
             fppMeter.on = false;
             fppMeter.level = null;
-            fppMeterPost([], 0);
+            if (fppMeter.ws) { var w = fppMeter.ws; fppMeter.ws = null; try { w.close(); } catch (e) { /* gone */ } }
+            // No empty post: the 6 s TTL ends fppd's metering by itself.
             if (!player.analysers) { resetMeter(); }
         }
         meterSource();

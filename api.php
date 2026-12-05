@@ -1519,7 +1519,7 @@ function AudioLevelerEqState()
     $d = AudioLevelerEqData();
     $out = array('status' => 'OK', 'supported' => AudioLevelerEqSupported(), 'on' => $d['on'], 'gains' => $d['gains'],
         'preset' => $d['preset'], 'presets' => $d['presets'], 'custom' => $d['custom'], 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null,
-        'applyAfterShow' => !empty($d['applyAfterShow']), 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
+        'applyAfterShow' => !empty($d['applyAfterShow']) && time() - intval($d['applyAfterShow']) <= AUDIOLEVELER_EQ_AFTER_SHOW_HOURS * 3600, 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
     if (!$out['supported']) {
         return json($out);
     }
@@ -1541,6 +1541,7 @@ function AudioLevelerEqState()
     }
     $st = AudioLevelerFppStatus();
     $out['idle'] = $st !== null && $st['status_name'] === 'idle';
+    $out['fppdUp'] = $st !== null;
     return json($out);
 }
 
@@ -1549,6 +1550,9 @@ function AudioLevelerEqState()
 // never while anything plays or when a scheduled show is due before FPP
 // would be back.
 define('AUDIOLEVELER_EQ_RESTART_SECONDS', 180);
+// A Save & Apply asked for "after the show" lapses if the show hasn't ended
+// by then.
+define('AUDIOLEVELER_EQ_AFTER_SHOW_HOURS', 12);
 
 // $allowPlaying: the operator chose to interrupt what's playing (Save &
 // Apply now), or the playlist a Save & Apply after the show waited for has
@@ -1922,6 +1926,20 @@ function AudioLevelerEqApply()
         $d = AudioLevelerEqData();
         if (empty($d['applyAfterShow'])) {
             return json(array('status' => 'OK', 'nothing' => true));
+        }
+        if (time() - intval($d['applyAfterShow']) > AUDIOLEVELER_EQ_AFTER_SHOW_HOURS * 3600) {
+            // Asked for long ago (the show never ended while fppd was up, the
+            // schedule changed): dropped, so no restart comes out of nowhere.
+            $lock = AudioLevelerEqLock();
+            try {
+                $d = AudioLevelerEqData();
+                unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
+                AudioLevelerSaveEqData($d);
+            } finally {
+                AudioLevelerEqUnlock($lock);
+            }
+            AudioLevelerLog('Audio EQ: the Save & Apply asked for after the show expired; press it again if still wanted.');
+            return json(array('status' => 'OK', 'expired' => true));
         }
         $waited = isset($d['applyAfterPlaylist']) ? $d['applyAfterPlaylist'] : '';
         $cur = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist']) ? (string) $st['current_playlist']['playlist'] : '';

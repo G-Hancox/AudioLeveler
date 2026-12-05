@@ -100,7 +100,7 @@
 
 /* Audio EQ tab: its own panel; the leveling list hides meanwhile */
 #audioLeveler:not(.al-tab-eq) .al-eq-only, #audioLeveler.al-tab-eq .al-list-only {display:none !important}
-#alEqPanel .al-eq-sliders {min-height: 200px}
+#alEqPanel .al-eq-sliders {min-height: 12.5rem}
 
 /* ---- Audio EQ: an old hi-fi faceplate ----
    Every colour is a variable, set once for FPP's light theme (a brushed
@@ -135,16 +135,16 @@
 }
 
 /* Faders: a slot and an ivory cap with a black index line */
-#alEqPanel .al-eq-slider {writing-mode: vertical-lr; direction: rtl; width: 30px; height: 150px; padding: 0;
+#alEqPanel .al-eq-slider {writing-mode: vertical-lr; direction: rtl; width: 1.875rem; height: 9.5rem; padding: 0;
     -webkit-appearance: none; appearance: none; background: transparent}
 #alEqPanel .al-eq-slider::-webkit-slider-runnable-track {width: 6px; height: 100%; margin: 0 auto; border-radius: 4px;
     background: var(--al-slot); border: 1px solid var(--al-slot-edge); box-shadow: inset 0 1px 3px var(--al-shadow)}
 #alEqPanel .al-eq-slider::-moz-range-track {width: 6px; border-radius: 4px; background: var(--al-slot); border: 1px solid var(--al-slot-edge)}
-#alEqPanel .al-eq-slider::-webkit-slider-thumb {-webkit-appearance: none; appearance: none; width: 30px; height: 18px;
-    margin-left: -13px; border-radius: 2px; border: 1px solid var(--al-cap-edge);
+#alEqPanel .al-eq-slider::-webkit-slider-thumb {-webkit-appearance: none; appearance: none; width: 1.875rem; height: 1.125rem;
+    margin-left: -0.8125rem; border-radius: 2px; border: 1px solid var(--al-cap-edge);
     background: linear-gradient(var(--al-cap-1) 0, var(--al-cap-2) 42%, var(--al-cap-line) 42%, var(--al-cap-line) 58%, var(--al-cap-3) 58%, var(--al-cap-4) 100%);
     box-shadow: 0 2px 4px var(--al-shadow)}
-#alEqPanel .al-eq-slider::-moz-range-thumb {width: 30px; height: 18px; border-radius: 2px; border: 1px solid var(--al-cap-edge);
+#alEqPanel .al-eq-slider::-moz-range-thumb {width: 1.875rem; height: 1.125rem; border-radius: 2px; border: 1px solid var(--al-cap-edge);
     background: linear-gradient(var(--al-cap-1) 0, var(--al-cap-2) 42%, var(--al-cap-line) 42%, var(--al-cap-line) 58%, var(--al-cap-3) 58%, var(--al-cap-4) 100%);
     box-shadow: 0 2px 4px var(--al-shadow)}
 #alEqPanel .al-eq-slider:focus-visible::-webkit-slider-thumb {outline: 2px solid var(--bs-primary)}
@@ -170,10 +170,10 @@
 [data-bs-theme="dark"] #alEqPanel .al-hifi .icon-help {filter: sepia(.9) saturate(1.4) brightness(1.15)}
 
 /* Meter, lamps */
-#alEqPanel .al-vu {width: 100%; max-width: 360px; height: auto; display: block; border-radius: 6px;
+#alEqPanel .al-vu {width: 100%; max-width: 22.5rem; height: auto; display: block; border-radius: 6px;
     border: 10px solid var(--al-bezel); outline: 1px solid var(--al-bezel-edge);
     box-shadow: 0 0 18px var(--al-bezel-glow), 0 3px 8px var(--al-shadow)}
-#alEqPanel .al-leds {width: 100%; max-width: 360px; height: auto; color: var(--al-engrave)}
+#alEqPanel .al-leds {width: 100%; max-width: 22.5rem; height: auto; color: var(--al-engrave)}
 #alEqPanel .al-lamp {display: inline-block; width: .85rem; height: .85rem; border-radius: 50%; border: 1px solid var(--al-lamp-edge)}
 #alEqPanel .al-lamp-off {background: var(--al-peak-off)}
 #alEqPanel .al-lamp-on {background: var(--al-peak-on); box-shadow: 0 0 8px var(--al-peak-glow)}
