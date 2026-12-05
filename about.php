@@ -132,17 +132,18 @@
             <p>Every row has a <b>&#9654;</b> button. A player bar appears at the bottom of the list while it plays, with <b>Stop</b>, <b>Next</b> (to hear
                how two songs sit side by side) and the time. It plays in your browser by default, safe during a show. <b>Leveled</b> / <b>Original</b>
                lets you hear a song with and without its Normalize setting. <b>Play through the show</b> plays it out FPP's own speakers and FM exactly as
-               the show will, as a temporary one-song playlist (so K-FMT unmutes for it), but only while no show is playing and not just before a scheduled one; if a show starts, the preview stops.</p>
+               the show will, as a temporary one-song playlist (so K-FMT unmutes for it; with MultiSync on it uses Play Media so remotes don't play it), but only while no show is playing and not just before a scheduled one; if a show starts, the preview stops.</p>
 
             <h6 class="fw-semibold">Audio EQ</h6>
             <p>The <b>Audio EQ</b> tab drives FPP's own 5-band Parametric EQ with a three-way switch. <b>Off</b> leaves FPP untouched.
                <b>Preview</b> lets you pick a preset (FM Clear, Bass Boost, Loudness, Vocal, Rock, Pop, Old Radio, Flat) or move the sliders and hear a test
                song through it in your browser only, with a VU meter. <b>Live</b> switches FPP's audio to
-               Advanced with the EQ on your sound card (reboot). Like a radio, there's no Save button: a pick goes out live and is saved by itself
-               (into FPP's settings once nothing is playing, since that restarts FPP's audio for a few seconds). Moving a slider makes your own
-               <b>Custom</b> setting; the presets never change. Going back to Preview or
-               Off puts FPP's audio settings back exactly as they were (reboot). <b>+ Save as preset</b> keeps up to 8 of your own. Leaving the tab stops
-               the test song and turns Preview off. With K-FMT a TX lamp shows the transmitter's peak. Nothing switches while a show is playing; turning
+               Advanced with the EQ on your sound card; FPP's audio and FPPD restart, and FPP asks for a reboot. In Live a pick goes out at once with no
+               restart, and the plugin remembers it; <b>Save &amp; Apply</b> keeps it in FPP through a reboot, which restarts FPP's audio and FPPD (only when you
+               press it). The <b>ON AIR</b> lamp is green when saved in FPP and amber when not yet. Moving a slider makes your own <b>Custom</b> setting; the
+               presets never change. Going back to Preview or Off takes out only the plugin's EQ (your other Audio Output changes stay), restarts FPPD and asks
+               for a reboot. <b>+ Save as preset</b> keeps up to 8 of your own. Leaving the tab stops
+               the test song and turns Preview off. With K-FMT a TX lamp shows the transmitter's peak. Nothing that restarts FPPD happens while anything plays or just before a scheduled show; turning
                sliders up can overdrive a transmitter.</p>
 
             <h6 class="fw-semibold">Song info (Title and Artist)</h6>

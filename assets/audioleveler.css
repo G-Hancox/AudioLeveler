@@ -237,3 +237,23 @@
     box-shadow: inset 0 1px 3px var(--al-dark), 0 0 12px var(--al-glass-glow), 0 0 26px var(--al-glass-glow-2)}
 #alEqPanel #alEqSong {min-width: 0; text-overflow: ellipsis}
 #audioLeveler #alSearch, #audioLeveler #alInfoSearch {min-width: 0; max-width: 100%; flex: 0 1 12rem}
+
+/* ON AIR amber: on air, but not saved in FPP yet (Save & Apply keeps it) */
+#audioLeveler {
+    --al-glass-amber-1: #e0a83c; --al-glass-amber-2: #a8701c; --al-glass-amber-text: rgba(255, 246, 222, .93);
+    --al-glass-amber-glow: rgba(240, 170, 60, .55); --al-glass-amber-glow-2: rgba(240, 170, 60, .3);
+    --al-glass-amber-text-glow: rgba(255, 200, 110, .85); --al-glass-amber-sun: rgba(255, 240, 200, .5);
+}
+#audioLeveler .al-onair-amber {color: var(--al-glass-amber-text);
+    text-shadow: 0 0 4px var(--al-glass-amber-sun), 0 0 11px var(--al-glass-amber-text-glow);
+    background:
+        repeating-linear-gradient(115deg, transparent 0 9px, var(--al-scratch-on) 9px 10px, transparent 10px 23px),
+        radial-gradient(ellipse at 22% 70%, var(--al-grime-1), transparent 45%),
+        radial-gradient(ellipse at 80% 25%, var(--al-grime-2), transparent 40%),
+        radial-gradient(ellipse at 50% 0%, var(--al-glass-amber-sun), transparent 70%),
+        linear-gradient(var(--al-glass-amber-1), var(--al-glass-amber-2));
+    box-shadow: inset 0 1px 3px var(--al-dark), 0 0 12px var(--al-glass-amber-glow), 0 0 26px var(--al-glass-amber-glow-2)}
+
+/* While the EQ is Off, the selected preset stays readable in both themes */
+#audioLeveler .al-eq-disabled .btn-success:disabled {opacity: 1; color: var(--bs-success-text-emphasis);
+    background: var(--bs-success-bg-subtle); border-color: var(--bs-success-border-subtle)}

@@ -254,7 +254,7 @@ function AudioLevelerHelp($tip)
                         <div class="form-check mb-0">
                             <input id="alPlayShow" class="form-check-input" type="checkbox">
                             <label class="form-check-label small ms-2" for="alPlayShow">Play through the show</label>
-                            <?php AudioLevelerHelp('Plays it out FPP\'s own audio (your speakers and FM), exactly as the show will, as a temporary playlist so an FM transmitter set to mute when idle unmutes. Only while no show is playing and not just before a scheduled one; if a show starts, the preview stops. Off: it plays here in your browser.'); ?>
+                            <?php AudioLevelerHelp('Plays it out FPP\'s own audio (your speakers and FM), exactly as the show will, as a temporary playlist so an FM transmitter set to mute when idle unmutes. This player only: with MultiSync on it uses Play Media, so your remotes don\'t play it. Only while no show is playing and not just before a scheduled one; if a show starts, the preview stops. Off: it plays here in your browser.'); ?>
                         </div>
                     </div>
                 </div>

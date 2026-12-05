@@ -1438,10 +1438,11 @@
         '<b>Before you use the EQ</b><ul class="mb-0 ps-3 text-start">' +
         '<li><b>Preview</b> is in your browser only: nothing on FPP or the transmitter changes. Leaving this tab turns it off.</li>' +
         '<li><b>Live switches FPP\'s audio to Advanced (Full PipeWire)</b> with your show\'s sound card, and needs a reboot. ' +
-        '<b>Going back to Preview or Off puts FPP\'s audio settings back exactly as they were</b> (another reboot); your EQ is remembered for next time.</li>' +
-        '<li><b>Switching Live on or off restarts FPP\'s audio</b>, which stops anything playing. It won\'t while a show is running.</li>' +
-        '<li><b>In Live, a change is saved into FPP by itself</b>, the same as FPP\'s own Save &amp; Apply, which restarts FPP\'s audio for a few seconds. ' +
-        'So while anything plays you hear the change straight away, and it goes into FPP\'s settings when the playing stops.</li>' +
+        '<b>Going back to Preview or Off takes out only this EQ</b> (any other Audio Output change you made stays) and puts Media Backend back (another reboot); your EQ is remembered for next time.</li>' +
+        '<li><b>Switching Live on or off, and Save &amp; Apply, restart FPP\'s audio and FPPD</b> for a few seconds, the same as FPP\'s own Save &amp; Apply. ' +
+        'Only when you click, and never while anything plays or a scheduled show is about to start.</li>' +
+        '<li><b>In Live, picks and sliders change the sound at once</b> with no restart. They\'re kept by the plugin, but FPP only keeps them through a reboot ' +
+        'after <b>Save &amp; Apply</b>: the ON AIR lamp glows amber until then.</li>' +
         '<li><b>Raising a slider makes the signal hotter.</b> Too hot overdrives an FM transmitter: distortion, and RDS can drop out. ' +
         'The presets only cut; if you push sliders up, watch the meter.</li>' +
         '<li>Some presets make the show a little quieter overall: turn FPP\'s volume up a touch if needed.</li>' +
@@ -1512,7 +1513,8 @@
                 '</div>' +
                 '<div class="row g-3">' +
                 '<div class="col-12 col-lg-7"><div class="al-hifi p-3 h-100">' +
-                '<div class="d-flex justify-content-center mb-3"><span class="al-onair-frame"><span id="alOnAir" class="al-onair" role="status" aria-live="polite" tabindex="0">On Air</span></span></div>' +
+                '<div class="d-flex justify-content-center align-items-center gap-3 mb-3 flex-wrap"><span class="al-onair-frame"><span id="alOnAir" class="al-onair" role="status" aria-live="polite" tabindex="0">On Air</span></span>' +
+                '<button id="alEqApply" type="button" class="btn btn-sm btn-outline-secondary d-none" title="Keeps this EQ in FPP after a reboot. Restarts FPP\'s audio and FPPD.">Save &amp; Apply</button></div>' +
                 '<div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="small fw-semibold text-body-secondary text-uppercase me-auto">Equalizer (dB)</span>' +
                 '<span id="alEqAB" class="btn-group btn-group-sm" role="group" aria-label="Hear the EQ">' +
                 '<button type="button" class="btn btn-outline-secondary" data-ab="before" title="Hear it with the EQ flat">Before</button>' +
@@ -1656,20 +1658,21 @@
                 'under Settings &gt; Audio/Video). Preview still works here in your browser.');
             return;
         }
-        if (eq.showRunning) {
+        if (eq.showRunning || (player.mode === 'show' && player.name)) {
             why('<b>Something is playing in FPP' + (eq.playingName ? ' (' + esc(eq.playingName) + ')' : '') + '.</b> ' +
-                (eq.on ? 'Taking the EQ off live' : 'Going live') + ' restarts FPP\'s audio, so stop it first ' +
+                (eq.on ? 'Taking the EQ off live' : 'Going live') + ' restarts FPP\'s audio and FPPD, so stop it first ' +
                 '(Status/Control page &gt; Stop), then try again.');
             return;
         }
         eq.pendingMode = target;
         c.innerHTML = eq.on
-            ? '<b>Take the EQ off live?</b> FPP\'s audio settings go back exactly as they were before, then FPP needs a reboot. ' +
+            ? '<b>Take the EQ off live?</b> Only this EQ comes out of FPP\'s audio settings (anything else you changed there stays), ' +
+              'Media Backend goes back, and FPP\'s audio and FPPD restart for a few seconds; then FPP may ask for a reboot. ' +
               'Your EQ is remembered for next time' + (target === 'try' ? ', and you can keep previewing it here in your browser' : '') + '.' +
               ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="off">Put FPP back</button> ' +
               '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>'
             : '<b>Make the EQ live?</b> FPP\'s audio switches to Advanced (Full PipeWire) with the same sound card' +
-              (eq.cardName ? ' (' + esc(eq.cardName) + ')' : '') + ' and this EQ on it, then FPP needs a reboot. ' +
+              (eq.cardName ? ' (' + esc(eq.cardName) + ')' : '') + ' and this EQ on it. FPP\'s audio and FPPD restart, then FPP needs a reboot. ' +
               'Pick Preview or Off any time to put everything back. <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="on">Go live</button> ' +
               '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         c.classList.remove('d-none');
@@ -1707,18 +1710,12 @@
         renderEq();
     }
 
-    /* Saving happens by itself, like the buttons on an old radio. Every pick
-       or slider move is remembered by the plugin straight away (once the
-       slider stops). In Live it also goes into FPP's own settings, which is
-       FPP's Save & Apply and restarts FPP's audio for a few seconds: so only
-       while nothing is playing. Until then you hear it live and the plugin
-       has it; the page saves it into FPP when the playing stops. */
-    // Nothing at all playing through FPP, our own previews included (saving
-    // into FPP restarts its audio, which would cut them off).
-    function eqFppQuiet(st) {
-        return !!st && st.status_name === 'idle' && !(player.mode === 'show' && player.name);
-    }
-
+    /* Like the buttons on an old radio, a pick or slider move goes out at
+       once (in Live, FPP's own live EQ update, no restart) and the plugin
+       remembers it by itself (its own data only, never FPP's). Writing it
+       into FPP's settings, so it survives a reboot, is FPP's Save & Apply,
+       which restarts FPP's audio and fppd: only when the operator presses
+       Save & Apply, never by itself. */
     function eqNeedsFpp() {
         return eq.on && !eq.rebootPending && !!eq.fppGains && eq.fppGains.join() !== eq.saved.join();
     }
@@ -1746,9 +1743,6 @@
     function eqAutoSave() {
         if (eq.saving || (!eqDirty() && !eqNeedsFpp())) { return; }
         var body = eqSaveBody();
-        // Our own preview plays as FPP's "idle" for a video: the server can't
-        // see it, so say so and it only remembers.
-        if (player.mode === 'show' && player.name) { body.hold = true; }
         eq.saving = true;
         var started = Date.now();
         renderEq();
@@ -1757,12 +1751,10 @@
             eq.saved = body.gains;
             if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
             // FPP's usual save notice (jGrowl), saying where it went.
-            if (j.applied) {
-                toast('EQ saved to FPP: ' + name + '.');
-            } else if (eq.mode === 'show' && !eq.rebootPending) {
-                toast('EQ saved: ' + name + '. It goes into FPP\'s own settings when the playing stops.');
+            if (eq.mode === 'show' && !eq.rebootPending) {
+                toast('EQ on air: ' + name + '. Press Save & Apply to keep it in FPP.');
             } else {
-                toast('EQ saved: ' + name + (eq.mode === 'show' ? ', live after the reboot.' : ', for when you go Live.'));
+                toast('EQ kept: ' + name + (eq.mode === 'show' ? ', live after the reboot.' : ', for when you go Live.'));
             }
         }).catch(function (ex) { toast(ex.message, false); }).then(function () {
             // ON AIR stays out long enough to see it blink, then comes back.
@@ -1774,33 +1766,52 @@
         });
     }
 
-    // The ON AIR sign, like a radio studio's: lit green while the EQ is live
-    // in the show and kept; out while a change is being saved (and back on
-    // when it's done), and when it isn't on air at all. The details are in
-    // its tooltip.
+    // The ON AIR sign, like a radio studio's: green while the EQ is live and
+    // saved in FPP; amber while what's on air isn't saved in FPP yet (Save &
+    // Apply keeps it); out while it's being saved or applied, and when it
+    // isn't on air at all. The details are in its tooltip (and on a tap).
     function eqOnAir() {
         var el = $id('alOnAir');
         if (!el) { return; }
-        var lit = false, tip;
+        var lit = '', tip;
         if (eq.mode !== 'show') {
             tip = eq.mode === 'try' ? 'Preview: in your browser only, not on air. Your pick is kept for when you go Live.' : 'The EQ is off.';
         } else if (eq.rebootPending) {
             tip = 'Not on air yet: reboot FPP to finish. Your pick is kept.';
-        } else if (eq.saving) {
-            tip = eq.fppQuiet ? 'Saving into FPP: its audio restarts for a few seconds.' : 'Saving…';
-        } else if (eqDirty() || eq.saveTimer) {
-            lit = true;
-            tip = 'On air. Saving your pick in a moment…';
-        } else if (eqNeedsFpp()) {
-            lit = true;
-            tip = 'On air and kept. It goes into FPP\'s own settings by itself when the playing stops (that restarts FPP\'s audio for a few seconds).';
+        } else if (eq.saving || eq.applying) {
+            tip = eq.applying ? 'Save & Apply: FPP\'s audio and FPPD are restarting…' : 'Saving…';
+        } else if (eqDirty() || eq.saveTimer || eqNeedsFpp()) {
+            lit = 'amber';
+            tip = 'On air, but not saved in FPP yet: after a reboot FPP plays its saved EQ. Press Save & Apply to keep this one (it restarts FPP\'s audio and FPPD).';
         } else {
-            lit = true;
+            lit = 'green';
             tip = 'On air, and saved in FPP.';
         }
-        el.classList.toggle('al-onair-lit', lit);
+        el.classList.toggle('al-onair-lit', lit === 'green');
+        el.classList.toggle('al-onair-amber', lit === 'amber');
         el.title = tip;
         el.setAttribute('aria-label', tip);
+        var btn = $id('alEqApply');
+        if (btn) {
+            btn.classList.toggle('d-none', eq.mode !== 'show');
+            btn.disabled = eq.applying || eq.saving || eq.rebootPending || !(eqNeedsFpp() || eqDirty() || eq.saveTimer);
+        }
+    }
+
+    // Save & Apply: only on a click, and it says what it does first.
+    function eqAskApply() {
+        var c = $id('alEqConfirm');
+        if (eq.showRunning || (player.mode === 'show' && player.name)) {
+            c.innerHTML = '<b>Stop the song or show first.</b> Save &amp; Apply restarts FPP\'s audio and FPPD, so it won\'t while anything plays. ' +
+                'What you hear now stays on air until then.' +
+                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button></div>';
+        } else {
+            c.innerHTML = '<b>Save &amp; Apply?</b> This EQ goes into FPP\'s Audio Output settings so it stays after a reboot. ' +
+                'Like FPP\'s own Save &amp; Apply, <b>it restarts FPP\'s audio and FPPD</b> for a few seconds.' +
+                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="apply">Save &amp; Apply (restarts FPPD)</button> ' +
+                '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
+        }
+        c.classList.remove('d-none');
     }
 
     function wireEq() {
@@ -1866,13 +1877,32 @@
                 var what = c.getAttribute('data-eq-confirm');
                 $id('alEqConfirm').classList.add('d-none');
                 if (what === 'cancel') { return; }
+                if (what === 'apply') {
+                    eqFlush(false);
+                    eq.applying = true;
+                    renderEq();
+                    (eq.saving ? new Promise(function (r) { setTimeout(r, 1200); }) : Promise.resolve()).then(function () {
+                        return api('POST', 'eq/save', eqSaveBody());
+                    }).then(function () {
+                        return api('POST', 'eq/apply', {});
+                    }).then(function (j) {
+                        eq.saved = eq.gains.slice();
+                        if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
+                        toast('EQ saved to FPP: ' + eqPresetName(eq.saved) + '. FPP\'s audio is restarting.');
+                    }).catch(function (ex) { toast(ex.message, false); }).then(function () {
+                        eq.applying = false;
+                        renderEq();
+                    });
+                    return;
+                }
                 var target = eq.pendingMode;
                 eq.busy = true;
                 renderEq();
                 api('POST', what === 'on' ? 'eq/on' : 'eq/off', what === 'on' ? { gains: eq.gains, preset: eq.preset } : {}).then(function (j) {
                     toast(what === 'on'
                         ? (j.reboot ? 'The EQ is set up to go live. Reboot FPP to finish (Reboot button at the top).' : 'The EQ is live.')
-                        : (j.reboot ? 'FPP\'s audio settings are back as they were. Reboot FPP to finish.' : 'The EQ is no longer live.'));
+                        : (j.keptChanges ? 'The EQ is out of FPP\'s audio settings; your other Audio Output changes stay.' : 'FPP\'s audio settings are back as they were.') +
+                          (j.reboot ? ' Reboot FPP to finish.' : ''));
                     if (what === 'off') { eq.mode = target === 'try' ? 'try' : 'off'; }
                 }).catch(function (ex) { toast(ex.message, false); }).then(function () {
                     eq.busy = false;
@@ -1888,6 +1918,7 @@
             eq.custom = g.map(function (x) { return Math.max(-12, Math.min(12, Math.round(x * 2) / 2)); });
             eqSetGains(g);
         });
+        $id('alEqApply').addEventListener('click', eqAskApply);
         // The lamp's details on a tap or Enter too, not only on hover (phones).
         var onAirTip = function () { toast($id('alOnAir').title); };
         $id('alOnAir').addEventListener('click', onAirTip);
@@ -1957,10 +1988,7 @@
                 var was = eq.showRunning;
                 eq.showRunning = !!st && st.status_name !== 'idle' && cur !== PREVIEW_PLAYLIST;
                 eq.playingName = eq.showRunning ? (cur || '') : '';
-                var wasQuiet = eq.fppQuiet;
-                eq.fppQuiet = eqFppQuiet(st);
-                if (was !== eq.showRunning || wasQuiet !== eq.fppQuiet) { renderEq(); }
-                if (eq.fppQuiet && !eq.saving && !eq.saveTimer && eqNeedsFpp()) { eqAutoSave(); }
+                if (was !== eq.showRunning) { renderEq(); }
             }).catch(function () { /* fppd down */ });
             pollTx();
         }, 2000);

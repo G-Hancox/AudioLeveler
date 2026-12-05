@@ -13,12 +13,13 @@
  *   POST   retime     MP3s that play 25 ms late on FPP back in step   body: {"files": [...]|"all"}
  *   GET    tags       each song's Title and Artist (the Song info tab)
  *   POST   tags       change them                 body: {"edits": {"<song>": {"title", "artist"}}}
- *   POST   preview    play a song through the show (only while no show is playing), or stop it   body: {"file", "action": "play"|"stop"}
- *   GET    eq         the Audio EQ tab's state (FPP's equalizer, FPP 10.4+)
- *   POST   eq/on      turn FPP's equalizer on (Advanced audio, EQ on the show's card)   body: {"gains", "preset"}
- *   POST   eq/off     put FPP's audio back exactly as it was
- *   POST   eq/live    change the running EQ at once, unsaved   body: {"gains"}
- *   POST   eq/save    keep the EQ (FPP's group, applied; and remembered here)   body: {"gains", "preset"}
+ *   POST   preview    play a song through this player's audio (only while nothing plays), or stop it   body: {"file", "action": "play"|"stop"}
+ *   GET    eq         the Audio EQ tab's state (FPP's own equalizer)
+ *   POST   eq/on      make the EQ live (Advanced audio, EQ on the show's card; restarts FPPD)   body: {"gains", "preset"}
+ *   POST   eq/off     take out only the plugin's EQ, Media Backend back (restarts FPPD)
+ *   POST   eq/live    change the running EQ at once, unsaved, no restart   body: {"gains"}
+ *   POST   eq/save    remember the EQ in the plugin only (never touches FPP)   body: {"gains", "preset", "custom"}
+ *   POST   eq/apply   Save & Apply: the EQ into FPP's group, applied (restarts FPPD)
  *   POST   eq/presets your own presets (kept here only)                     body: {"presets": [{"name", "gains"}]}
  *   POST   tagsforget stop flagging songs whose uploaded info differs from what was saved   body: {"files": [...]}
  *   POST   gainsize   the worker grew a song's tag: keep FPP's Normalize setting for it   body: {"file", "oldSize"}
@@ -62,6 +63,7 @@ function getEndpointsAudioLeveler()
         array('method' => 'POST', 'endpoint' => 'eq/live', 'callback' => 'AudioLevelerEqLive'),
         array('method' => 'POST', 'endpoint' => 'eq/save', 'callback' => 'AudioLevelerEqSave'),
         array('method' => 'POST', 'endpoint' => 'eq/presets', 'callback' => 'AudioLevelerEqPresets'),
+        array('method' => 'POST', 'endpoint' => 'eq/apply', 'callback' => 'AudioLevelerEqApply'),
         array('method' => 'POST', 'endpoint' => 'gainsize', 'callback' => 'AudioLevelerGainSize'),
     );
 }
@@ -1240,7 +1242,12 @@ function AudioLevelerPreview()
     if ($next > 0 && $next - time() < $dur + 90) {
         return AudioLevelerError(409, 'A scheduled show starts at ' . date('g:i a', $next) . ', before this song would finish, so it plays in your browser instead.');
     }
-    if ($isVideo) {
+    // A playlist's media is sent to MultiSync remotes (FPP's media open/start
+    // packets), so on a player with MultiSync on the preview uses FPP's Play
+    // Media command instead, which plays only on this player.
+    global $settings;
+    $multiSync = !empty($settings['MultiSyncEnabled']) && (!isset($settings['fppMode']) || $settings['fppMode'] === 'player');
+    if ($isVideo || $multiSync) {
         $ok = AudioLevelerFppCommand('Play Media', array($base, '1', '0'));
     } else {
         $pl = array('name' => AUDIOLEVELER_PREVIEW_PLAYLIST, 'desc' => 'Temporary: Audio Leveler preview (removed when it stops)',
@@ -1254,7 +1261,7 @@ function AudioLevelerPreview()
         return AudioLevelerError(502, 'FPP couldn\'t play it. Check FPP\'s log.');
     }
     AudioLevelerLog("Playing $name through the show (preview)");
-    return json(array('status' => 'OK', 'playlist' => $isVideo ? '' : AUDIOLEVELER_PREVIEW_PLAYLIST));
+    return json(array('status' => 'OK', 'playlist' => ($isVideo || $multiSync) ? '' : AUDIOLEVELER_PREVIEW_PLAYLIST, 'multiSync' => $multiSync));
 }
 
 // Stop a preview: the temporary playlist (only if it's still the one
@@ -1536,17 +1543,81 @@ function AudioLevelerEqState()
     return json($out);
 }
 
-// Turning the EQ on or off restarts FPP's audio: never while a show plays.
-function AudioLevelerEqNeedsIdle()
+// Going Live, going back, and Save & Apply restart FPP's audio and fppd
+// (that is how FPP applies audio groups). Only on the operator's click, and
+// never while anything plays or when a scheduled show is due before FPP
+// would be back.
+define('AUDIOLEVELER_EQ_RESTART_SECONDS', 180);
+
+function AudioLevelerEqRestartBlocker($st)
 {
-    $st = AudioLevelerFppStatus();
     if ($st === null) {
-        return AudioLevelerError(503, 'FPPD isn\'t running, so FPP\'s audio can\'t be changed right now.');
+        return 'FPPD isn\'t running, so FPP\'s audio can\'t be changed right now.';
     }
     if ($st['status_name'] !== 'idle') {
-        return AudioLevelerError(409, 'A show is playing. Switching the EQ live or saving it restarts FPP\'s audio, so stop the show first.');
+        return 'Something is playing in FPP. This restarts FPP\'s audio and FPPD, so stop it first.';
     }
-    return null;
+    $next = isset($st['scheduler']['nextPlaylist']['scheduledStartTime']) ? intval($st['scheduler']['nextPlaylist']['scheduledStartTime']) : 0;
+    if ($next > 0 && $next - time() < AUDIOLEVELER_EQ_RESTART_SECONDS) {
+        return 'A scheduled show starts at ' . date('g:i a', $next) . '. This restarts FPP\'s audio and FPPD, so it waits until after the show.';
+    }
+    return '';
+}
+
+function AudioLevelerEqNeedsIdle()
+{
+    $why = AudioLevelerEqRestartBlocker(AudioLevelerFppStatus());
+    return $why === '' ? null : AudioLevelerError(409, $why);
+}
+
+// Find the EQ'd member of FPP's groups and set its eq (null removes it).
+// Returns whether it was found; $old gets the eq it had.
+function AudioLevelerEqSetMember(&$data, $groupId, $cardId, $eq, &$old = null)
+{
+    $found = false;
+    if (!isset($data['groups']) || !is_array($data['groups'])) {
+        return false;
+    }
+    foreach ($data['groups'] as &$g) {
+        if (intval(isset($g['id']) ? $g['id'] : 1) !== intval($groupId) || empty($g['members']) || !is_array($g['members'])) {
+            continue;
+        }
+        foreach ($g['members'] as &$m) {
+            if (is_array($m) && isset($m['cardId']) && $m['cardId'] === $cardId) {
+                $old = isset($m['eq']) ? $m['eq'] : null;
+                if ($eq === null) {
+                    unset($m['eq']);
+                } else {
+                    $m['eq'] = $eq;
+                }
+                $found = true;
+            }
+        }
+        unset($m);
+    }
+    unset($g);
+    return $found;
+}
+
+// FPP's groups with every EQ taken out and keys in order, to tell whether
+// anything other than the EQ changed.
+function AudioLevelerEqShape($data)
+{
+    $norm = function ($x) use (&$norm) {
+        if (!is_array($x)) {
+            return $x;
+        }
+        $list = array_keys($x) === range(0, count($x) - 1);
+        if (!$list) {
+            unset($x['eq']);
+            ksort($x);
+        }
+        foreach ($x as $k => $v) {
+            $x[$k] = $norm($v);
+        }
+        return $x;
+    };
+    return json_encode($norm(isset($data['groups']) ? $data['groups'] : array()));
 }
 
 // POST /api/plugin/AudioLeveler/eq/on    body: {"gains": [5 numbers], "preset"}
@@ -1604,20 +1675,14 @@ function AudioLevelerEqOnLocked()
             return AudioLevelerError(400, 'Couldn\'t tell which sound card FPP plays on. Pick one under FPP Settings > Audio/Video > Audio Output Device, then try again.');
         }
     }
-    foreach ($data['groups'] as &$g) {
-        if (intval(isset($g['id']) ? $g['id'] : 1) !== $card['groupId'] || empty($g['members']) || !is_array($g['members'])) {
-            continue;
-        }
-        foreach ($g['members'] as &$m) {
-            if (isset($m['cardId']) && $m['cardId'] === $card['cardId']) {
-                $m['eq'] = array('enabled' => true, 'bands' => AudioLevelerEqBands($d['gains']));
-            }
-        }
-        unset($m);
-    }
-    unset($g);
+    $memberEq = null;
+    AudioLevelerEqSetMember($data, $card['groupId'], $card['cardId'], array('enabled' => true, 'bands' => AudioLevelerEqBands($d['gains'])), $memberEq);
 
     // Remembered before FPP is touched, so a failure part way can always be undone.
+    // Going back takes out only this EQ (and puts back any EQ the card had),
+    // so changes made in FPP's Audio Output settings meanwhile are kept.
+    $d['prevMemberEq'] = $memberEq;
+    $d['wroteShape'] = AudioLevelerEqShape($data);
     $d['cardId'] = $card['cardId'];
     $d['groupId'] = $card['groupId'];
     $d['channels'] = $card['channels'];
@@ -1633,6 +1698,12 @@ function AudioLevelerEqOnLocked()
     list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups', $data);
     if ($code !== 200) {
         return AudioLevelerError(502, 'FPP didn\'t save the audio group. Nothing was changed.');
+    }
+    // What FPP stored (it can tidy the data), to compare against later.
+    list($code, $stored) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
+    if ($code === 200 && is_array($stored)) {
+        $d['wroteShape'] = AudioLevelerEqShape($stored);
+        AudioLevelerSaveEqData($d);
     }
     if ($wasAdvanced) {
         list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups/apply', array());
@@ -1660,7 +1731,7 @@ function AudioLevelerEqOnLocked()
 function AudioLevelerEqForget($d)
 {
     $d['on'] = false;
-    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains']);
+    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains'], $d['prevMemberEq'], $d['wroteShape']);
     return $d;
 }
 
@@ -1680,17 +1751,25 @@ function AudioLevelerEqOff()
         if ($res === null) {
             return AudioLevelerError(502, 'FPP didn\'t take its audio settings back, so the EQ is still live. Try again in a moment.');
         }
-        return json(array('status' => 'OK', 'reboot' => $res));
+        return json(array('status' => 'OK', 'reboot' => $res[0], 'keptChanges' => $res[1]));
     } finally {
         AudioLevelerEqUnlock($lock);
     }
 }
 
-// Put FPP's audio back exactly as it was before the EQ went live, through
-// FPP's own API. True when a reboot is needed, null when FPP said no (the
+// Take the EQ back out of FPP's audio, through FPP's own API. Only the EQ
+// the plugin added comes out (an EQ the card had before is put back); every
+// other change made in FPP's Audio Output settings since stays. If nothing
+// else changed, FPP's Advanced groups go back exactly as they were. Then
+// Media Backend goes back (if the plugin switched it) or FPP applies the
+// groups. Returns array(reboot, keptChanges), or null when FPP said no (the
 // record is kept, so it can be tried again).
-function AudioLevelerEqRestore($d)
+function AudioLevelerEqRestoreTarget($d, &$kept)
 {
+    list($code, $cur) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
+    if ($code !== 200 || !is_array($cur) || !isset($cur['groups']) || !is_array($cur['groups'])) {
+        return null;
+    }
     $prev = isset($d['prevGroups']) ? $d['prevGroups'] : null;
     if (is_string($prev)) {
         $prev = json_decode($prev, true);   // recorded as the file's text by the first build
@@ -1698,7 +1777,24 @@ function AudioLevelerEqRestore($d)
     if (!is_array($prev) || !isset($prev['groups']) || !is_array($prev['groups'])) {
         $prev = array('groups' => array());
     }
-    list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups', $prev);
+    $unchanged = isset($d['wroteShape']) && $d['wroteShape'] === AudioLevelerEqShape($cur);
+    $kept = !$unchanged;
+    if (!empty($d['switchedBackend']) && $unchanged) {
+        return $prev;   // nothing else changed: the Advanced groups exactly as before
+    }
+    $old = isset($d['prevMemberEq']) && is_array($d['prevMemberEq']) ? $d['prevMemberEq'] : null;
+    AudioLevelerEqSetMember($cur, isset($d['groupId']) ? $d['groupId'] : 1, isset($d['cardId']) ? $d['cardId'] : '', $old);
+    return $cur;
+}
+
+function AudioLevelerEqRestore($d)
+{
+    $kept = false;
+    $target = AudioLevelerEqRestoreTarget($d, $kept);
+    if ($target === null) {
+        return null;
+    }
+    list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups', $target);
     if ($code !== 200) {
         return null;
     }
@@ -1716,9 +1812,9 @@ function AudioLevelerEqRestore($d)
         $reboot = $code !== 200;
     }
     AudioLevelerSaveEqData(AudioLevelerEqForget($d));
-    AudioLevelerLog('Audio EQ off live: FPP\'s audio settings put back as they were' . ($reboot ? '; reboot to finish' : '') .
-        '. Asked from ' . AudioLevelerCaller());
-    return $reboot;
+    AudioLevelerLog('Audio EQ taken off live: ' . ($kept ? 'only the EQ removed, other Audio Output changes kept' : 'FPP\'s audio settings put back as they were') .
+        ($reboot ? '; reboot to finish' : '') . '. Asked from ' . AudioLevelerCaller());
+    return array($reboot, $kept);
 }
 
 // POST /api/plugin/AudioLeveler/eq/live   body: {"gains": [5]}
@@ -1741,10 +1837,9 @@ function AudioLevelerEqLive()
 }
 
 // POST /api/plugin/AudioLeveler/eq/save   body: {"gains": [5], "preset", "custom": [5]}
-// The page calls this by itself whenever you pick a preset or move a slider.
-// Remembered here always; when the EQ is live and nothing is playing, also
-// written into FPP's group and applied (FPP's Save & Apply, a few seconds'
-// audio restart), so it survives a reboot.
+// Remembers your pick in the plugin's own data. Never touches FPP: what you
+// hear live comes from eq/live, and only Save & Apply (eq/apply) writes it
+// into FPP's settings.
 function AudioLevelerEqSave()
 {
     $body = AudioLevelerBody();
@@ -1762,52 +1857,59 @@ function AudioLevelerEqSave()
             $c = AudioLevelerEqCleanPresets(array(array('name' => 'Custom', 'gains' => $body['custom'])));
             $d['custom'] = $c ? $c[0]['gains'] : $d['custom'];
         }
-        global $settings;
-        $waiting = isset($settings['rebootFlag']) && intval($settings['rebootFlag']) === 1;
-        $st = $d['on'] && !$waiting ? AudioLevelerFppStatus() : null;
-        $busy = $st === null || $st['status_name'] !== 'idle' || !empty($body['hold']);
-        if (!$d['on'] || $waiting || $busy) {
-            // Remembered here only: when the EQ is off; when it's live but
-            // waiting for its reboot (FPP builds the EQ from the group as it
-            // was at the switch); or while something plays, since saving into
-            // FPP restarts its audio. The page saves it into FPP once FPP is
-            // running it and nothing is playing (fppGains says what FPP has).
-            if (!AudioLevelerSaveEqData($d)) {
-                return AudioLevelerError(500, 'Couldn\'t save the EQ in the plugin\'s data folder.');
-            }
-            return json(array('status' => 'OK', 'applied' => false, 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null));
+        if (!AudioLevelerSaveEqData($d)) {
+            return AudioLevelerError(500, 'Couldn\'t save the EQ in the plugin\'s data folder.');
         }
-        AudioLevelerSaveEqData($d);   // remembered even if FPP says no below
+        return json(array('status' => 'OK', 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null));
+    } finally {
+        AudioLevelerEqUnlock($lock);
+    }
+}
+
+// POST /api/plugin/AudioLeveler/eq/apply
+// Save & Apply, only on the operator's click: writes the remembered EQ into
+// FPP's audio group and applies it, which (as FPP's own Save & Apply does)
+// restarts FPP's audio and fppd. FPP keeps its built audio graph across
+// reboots unless it is applied (src/boot/FPPINIT_Audio.cpp skips
+// regeneration while the cached config matches), so saving the group alone
+// would not survive a reboot. Refused while anything plays or a scheduled
+// show is due.
+function AudioLevelerEqApply()
+{
+    global $settings;
+    if (isset($settings['rebootFlag']) && intval($settings['rebootFlag']) === 1) {
+        return AudioLevelerError(409, 'Reboot FPP first: it finishes the last audio change, and the EQ is saved after that.');
+    }
+    if ($e = AudioLevelerEqNeedsIdle()) {
+        return $e;
+    }
+    $lock = AudioLevelerEqLock();
+    try {
+        $d = AudioLevelerEqData();
+        if (!$d['on']) {
+            return AudioLevelerError(409, 'The EQ isn\'t live.');
+        }
         list($code, $data) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
         if ($code !== 200 || !is_array($data) || !isset($data['groups']) || !is_array($data['groups'])) {
             return AudioLevelerError(502, 'Couldn\'t read FPP\'s audio groups.');
         }
-        $found = false;
-        foreach ($data['groups'] as &$g) {
-            if (intval(isset($g['id']) ? $g['id'] : 1) !== intval($d['groupId']) || empty($g['members']) || !is_array($g['members'])) {
-                continue;
-            }
-            foreach ($g['members'] as &$m) {
-                if (isset($m['cardId']) && $m['cardId'] === $d['cardId']) {
-                    $m['eq'] = array('enabled' => true, 'bands' => AudioLevelerEqBands($d['gains']));
-                    $found = true;
-                }
-            }
-            unset($m);
-        }
-        unset($g);
-        if (!$found) {
+        if (!AudioLevelerEqSetMember($data, $d['groupId'], $d['cardId'], array('enabled' => true, 'bands' => AudioLevelerEqBands($d['gains'])))) {
             return AudioLevelerError(409, 'FPP\'s audio groups no longer have the card the EQ was on. Switch to Preview and back to Live to set it up again.');
         }
         list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups', $data);
         if ($code !== 200) {
             return AudioLevelerError(502, 'FPP didn\'t save the EQ.');
         }
-        $d['fppGains'] = $d['gains'];   // what FPP has saved
+        $d['fppGains'] = $d['gains'];
+        list($code, $stored) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
+        if ($code === 200 && is_array($stored) && isset($d['wroteShape'])) {
+            $d['wroteShape'] = AudioLevelerEqShape($stored);   // EQ changes don't count as other changes
+        }
         AudioLevelerSaveEqData($d);
         list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups/apply', array());
-        AudioLevelerLog('Audio EQ saved to FPP: ' . implode(' / ', $d['gains']) . ' dB' . ($code === 200 ? '' : ' (FPP\'s apply answered ' . $code . ')'));
-        return json(array('status' => 'OK', 'applied' => true, 'fppGains' => $d['fppGains']));
+        AudioLevelerLog('Audio EQ Save & Apply: ' . implode(' / ', $d['gains']) . ' dB' . ($code === 200 ? '' : ' (FPP\'s apply answered ' . $code . ')') .
+            '. Asked from ' . AudioLevelerCaller());
+        return json(array('status' => 'OK', 'fppGains' => $d['fppGains']));
     } finally {
         AudioLevelerEqUnlock($lock);
     }

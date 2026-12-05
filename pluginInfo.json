@@ -2,13 +2,15 @@
 	"repoName": "AudioLeveler",
 	"name": "Audio Leveler",
 	"author": "G-Hancox",
-	"description": "A companion to FPP's Normalize (10.4+): shows each song's loudness, peaks and clipping, sets Background levels for ambiance, levels new uploads automatically, offers a limiter for songs Normalize leaves short, fixes MP3s that play 25 ms late, and tidies Title/Artist for FPP and FM RDS. On FPP 10.0-10.3 it levels files itself, with backups. Songs and video soundtracks; runs only on this device.",
+	"description": "A companion to FPP's Normalize (10.4+): shows each song's loudness, peaks and clipping, sets Background levels, levels new uploads automatically, adds a limiter, fixes MP3s that play 25 ms late, tidies Title/Artist, previews songs, and fronts FPP's own EQ (switches FPP to Advanced audio; reboot). On FPP 10.0-10.3 it levels files itself, with backups. Runs only on this device.",
 	"homeURL": "https://github.com/G-Hancox/AudioLeveler",
 	"srcURL": "https://github.com/G-Hancox/AudioLeveler.git",
 	"bugURL": "https://github.com/G-Hancox/AudioLeveler/issues",
 	"iconURL": "https://raw.githubusercontent.com/G-Hancox/AudioLeveler/master/icon.png",
 	"allowUpdates": 1,
 	"releaseNotesStyle": "gitHistory",
+	"minMemoryMB": 768,
+	"minCpuCores": 2,
 	"privacy": {
 		"summary": "Runs on this device only. Levels songs through FPP's Normalize (10.4+) or by rewriting them (older FPP, or limiter by choice), with backups.",
 		"sends": [],
@@ -41,11 +43,11 @@
 			},
 			{
 				"kind": "core-settings",
-				"what": "Audio EQ set to Live: switches FPP's audio to Advanced with its own EQ on your sound card; switching it out puts it all back (reboot)."
+				"what": "Audio EQ Live: sets Media Backend to Advanced, puts FPP's EQ on your card. Live, Off and Save & Apply restart FPPD (on click, not mid-show); reboot."
 			},
 			{
 				"kind": "core-settings",
-				"what": "Play through the show makes a temporary playlist, AudioLeveler-Preview, for the song being played; it's removed when the song stops."
+				"what": "Play through the show adds a temporary playlist, AudioLeveler-Preview (Play Media instead with MultiSync on); deleted when it stops."
 			}
 		],
 		"closedCode": false,
