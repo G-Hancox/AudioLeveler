@@ -8,7 +8,7 @@
 # runs detached in the background, through FPP's own API.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-command -v curl >/dev/null 2>&1 || exit 0
+CURL="$(command -v curl)" || exit 0   # FPP's own API on this player only (127.0.0.1)
 
 setsid nohup bash -c '
     API=http://127.0.0.1/api
