@@ -1478,6 +1478,7 @@
             eq.custom = j.custom || null;
             // What FPP itself has saved (none: from before the plugin kept track; taken as in step).
             eq.fppGains = j.fppGains || (eq.on ? (j.gains || [0, 0, 0, 0, 0]).slice() : null);
+            eq.applyAfterShow = !!j.applyAfterShow;
             // Live is FPP's own setting; Preview lives only on this page.
             if (eq.on) { eq.mode = 'show'; } else if (eq.mode === 'show') { eq.mode = 'off'; }
             applyEqToPlayer();
@@ -1799,17 +1800,28 @@
             btn.disabled = eq.applying || eq.saving || !due;
             btn.classList.toggle('btn-warning', due);
             btn.classList.toggle('btn-outline-secondary', !due);
-            btn.innerHTML = eq.applying ? 'Applying&hellip;' : (due ? '<b>Save &amp; Apply</b>' : 'Saved in FPP');
+            var playing = eq.showRunning || (player.mode === 'show' && player.name);
+            btn.innerHTML = eq.applying ? 'Applying&hellip;' : !due ? 'Saved in FPP'
+                : eq.applyAfterShow ? '&#10003; Saves after the show'
+                : playing ? '<b>Save &amp; Apply after the show</b>' : '<b>Save &amp; Apply</b>';
         }
     }
 
     // Save & Apply: only on a click, and it says what it does first.
     function eqAskApply() {
         var c = $id('alEqConfirm');
-        if (eq.showRunning || (player.mode === 'show' && player.name)) {
-            c.innerHTML = '<b>Stop the song or show first.</b> Save &amp; Apply restarts FPP\'s audio and FPPD, so it won\'t while anything plays. ' +
-                'What you hear now stays on air until then.' +
-                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button></div>';
+        if (eq.applyAfterShow) {
+            c.innerHTML = '<b>Saving after the show.</b> When the show stops, FPP\'s audio and FPPD restart for a few seconds and the EQ on air then is saved in FPP. ' +
+                'Any pick you make before then is the one saved.' +
+                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button> ' +
+                '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="unafter">Don\'t save after the show</button></div>';
+        } else if (eq.showRunning || (player.mode === 'show' && player.name)) {
+            // Nothing restarts mid-show. FPP may also restart a scheduled
+            // playlist that's stopped by hand, so it can wait for the end.
+            c.innerHTML = '<b>Save &amp; Apply after the show?</b> Something is playing, and Save &amp; Apply restarts FPP\'s audio and FPPD, so it waits: ' +
+                'when the show stops (and no other scheduled show is about to start), the EQ on air then is saved in FPP. You don\'t need to stay on this page.' +
+                ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="after">Save &amp; Apply after the show</button> ' +
+                '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         } else {
             c.innerHTML = '<b>Save &amp; Apply?</b> This EQ goes into FPP\'s Audio Output settings so it stays after a reboot. ' +
                 'Like FPP\'s own Save &amp; Apply, <b>it restarts FPP\'s audio and FPPD</b> for a few seconds.' +
@@ -1883,6 +1895,16 @@
                 var what = c.getAttribute('data-eq-confirm');
                 $id('alEqConfirm').classList.add('d-none');
                 if (what === 'cancel') { return; }
+                if (what === 'after' || what === 'unafter') {
+                    eqFlush(false);
+                    api('POST', 'eq/save', eqSaveBody()).then(function () {
+                        return api('POST', 'eq/apply', { after: what === 'after' });
+                    }).then(function (j) {
+                        eq.applyAfterShow = !!j.applyAfterShow;
+                        toast(eq.applyAfterShow ? 'The EQ will be saved in FPP when the show stops.' : 'It won\'t be saved after the show.');
+                    }).catch(function (ex) { toast(ex.message, false); }).then(renderEq);
+                    return;
+                }
                 if (what === 'apply') {
                     eqFlush(false);
                     eq.applying = true;
@@ -1994,6 +2016,15 @@
                 eq.showRunning = !!st && st.status_name !== 'idle' && cur !== PREVIEW_PLAYLIST;
                 eq.playingName = eq.showRunning ? (cur || '') : '';
                 if (was !== eq.showRunning) { renderEq(); }
+                // Waiting to save after the show: notice when it's done.
+                if (eq.applyAfterShow && !eq.showRunning && (eq.pendTick = (eq.pendTick || 0) + 1) % 5 === 0) {
+                    api('GET', 'eq').then(function (j) {
+                        eq.applyAfterShow = !!j.applyAfterShow;
+                        if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
+                        if (!eq.applyAfterShow && eq.on && !eqNeedsFpp()) { toast('The EQ was saved in FPP after the show.'); }
+                        renderEq();
+                    }).catch(function () { /* next time */ });
+                }
             }).catch(function () { /* fppd down */ });
             pollTx();
         }, 2000);

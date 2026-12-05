@@ -1518,7 +1518,8 @@ function AudioLevelerEqState()
     AudioLevelerNoCache();
     $d = AudioLevelerEqData();
     $out = array('status' => 'OK', 'supported' => AudioLevelerEqSupported(), 'on' => $d['on'], 'gains' => $d['gains'],
-        'preset' => $d['preset'], 'presets' => $d['presets'], 'custom' => $d['custom'], 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null, 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
+        'preset' => $d['preset'], 'presets' => $d['presets'], 'custom' => $d['custom'], 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null,
+        'applyAfterShow' => !empty($d['applyAfterShow']), 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
     if (!$out['supported']) {
         return json($out);
     }
@@ -1731,7 +1732,7 @@ function AudioLevelerEqOnLocked()
 function AudioLevelerEqForget($d)
 {
     $d['on'] = false;
-    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains'], $d['prevMemberEq'], $d['wroteShape']);
+    unset($d['prevGroups'], $d['hadGroupsFile'], $d['switchedBackend'], $d['prevBackend'], $d['fppGains'], $d['prevMemberEq'], $d['wroteShape'], $d['applyAfterShow']);
     return $d;
 }
 
@@ -1874,9 +1875,33 @@ function AudioLevelerEqSave()
 // regeneration while the cached config matches), so saving the group alone
 // would not survive a reboot. Refused while anything plays or a scheduled
 // show is due.
+//   body {"after": true}: the operator asks for it to happen once the show is
+//   over. Nothing restarts now: the plugin's playlist-stop callback runs it
+//   (bin/eq_apply_after.sh, detached) when FPP is idle with no scheduled
+//   show due, after which it's done. {"after": false} cancels the request.
 function AudioLevelerEqApply()
 {
     global $settings;
+    $body = AudioLevelerBody();
+    if (isset($body['after'])) {
+        $lock = AudioLevelerEqLock();
+        try {
+            $d = AudioLevelerEqData();
+            if (!$d['on'] && !empty($body['after'])) {
+                return AudioLevelerError(409, 'The EQ isn\'t live.');
+            }
+            if (!empty($body['after'])) {
+                $d['applyAfterShow'] = time();
+                AudioLevelerLog('Audio EQ: Save & Apply asked for after the show. Asked from ' . AudioLevelerCaller());
+            } else {
+                unset($d['applyAfterShow']);
+            }
+            AudioLevelerSaveEqData($d);
+            return json(array('status' => 'OK', 'applyAfterShow' => !empty($d['applyAfterShow'])));
+        } finally {
+            AudioLevelerEqUnlock($lock);
+        }
+    }
     if (isset($settings['rebootFlag']) && intval($settings['rebootFlag']) === 1) {
         return AudioLevelerError(409, 'Reboot FPP first: it finishes the last audio change, and the EQ is saved after that.');
     }
@@ -1886,6 +1911,7 @@ function AudioLevelerEqApply()
     $lock = AudioLevelerEqLock();
     try {
         $d = AudioLevelerEqData();
+        unset($d['applyAfterShow']);
         if (!$d['on']) {
             return AudioLevelerError(409, 'The EQ isn\'t live.');
         }

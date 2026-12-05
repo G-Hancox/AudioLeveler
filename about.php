@@ -140,7 +140,7 @@
                song through it in your browser only, with a VU meter. <b>Live</b> switches FPP's audio to
                Advanced with the EQ on your sound card; FPP's audio and FPPD restart, and FPP asks for a reboot. In Live a pick goes out at once with no
                restart, and the plugin remembers it; <b>Save &amp; Apply</b> keeps it in FPP through a reboot, which restarts FPP's audio and FPPD (only when you
-               press it). The <b>ON AIR</b> lamp is green when saved in FPP and amber when not yet. Moving a slider makes your own <b>Custom</b> setting; the
+               press it; during a show it reads <b>Save &amp; Apply after the show</b> and runs once the show stops). The <b>ON AIR</b> lamp is green when saved in FPP and amber when not yet. Moving a slider makes your own <b>Custom</b> setting; the
                presets never change. Going back to Preview or Off takes out only the plugin's EQ (your other Audio Output changes stay), restarts FPPD and asks
                for a reboot. <b>+ Save as preset</b> keeps up to 8 of your own. Leaving the tab stops
                the test song and turns Preview off. With K-FMT a TX lamp shows the transmitter's peak. Nothing that restarts FPPD happens while anything plays or just before a scheduled show; turning

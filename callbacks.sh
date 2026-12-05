@@ -1,8 +1,9 @@
 #!/bin/bash
 # Audio Leveler - Copyright (C) 2026 G Hancox. Created by G Hancox, built with Claude. Licensed under the GNU GPL v2.
 # Audio Leveler's fppd callbacks: lifecycle, plus playlist "stop" for
-# automatic leveling of new songs (only when that's switched on) and to remove
-# a leftover "Play through the show" preview playlist. Having a callbacks
+# automatic leveling of new songs (only when that's switched on), to remove
+# a leftover "Play through the show" preview playlist, and to run an Audio EQ
+# "Save & Apply after the show" the operator asked for. Having a callbacks
 # script lets fppd load the plugin (and its "Start Job" command) straight
 # after an install, with no restart. When fppd stops or unloads the plugin
 # (to update or uninstall it), a running job is asked to stop after the song
@@ -29,6 +30,7 @@ case "$1" in
             if printf '%s' "$4" | grep -Eq '"Action"[[:space:]]*:[[:space:]]*"stop"'; then
                 "${HERE}/bin/auto_check.sh"
                 "${HERE}/bin/preview_cleanup.sh"
+                "${HERE}/bin/eq_apply_after.sh"
             fi
         fi
         ;;
