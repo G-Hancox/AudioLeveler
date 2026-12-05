@@ -1513,8 +1513,7 @@
                 '</div>' +
                 '<div class="row g-3">' +
                 '<div class="col-12 col-lg-7"><div class="al-hifi p-3 h-100">' +
-                '<div class="d-flex justify-content-center align-items-center gap-3 mb-3 flex-wrap"><span class="al-onair-frame"><span id="alOnAir" class="al-onair" role="status" aria-live="polite" tabindex="0">On Air</span></span>' +
-                '<button id="alEqApply" type="button" class="btn btn-sm btn-outline-secondary d-none" title="Keeps this EQ in FPP after a reboot. Restarts FPP\'s audio and FPPD.">Save &amp; Apply</button></div>' +
+                '<div class="d-flex justify-content-center mb-3"><span class="al-onair-frame"><span id="alOnAir" class="al-onair" role="status" aria-live="polite" tabindex="0">On Air</span></span></div>' +
                 '<div class="d-flex flex-wrap align-items-center gap-2 mb-2"><span class="small fw-semibold text-body-secondary text-uppercase me-auto">Equalizer (dB)</span>' +
                 '<span id="alEqAB" class="btn-group btn-group-sm" role="group" aria-label="Hear the EQ">' +
                 '<button type="button" class="btn btn-outline-secondary" data-ab="before" title="Hear it with the EQ flat">Before</button>' +
@@ -1578,7 +1577,10 @@
                 seg('try', 'Preview', 'In your browser only', eq.busy) +
                 seg('show', 'Live', 'On your speakers and FM (reboot)', eq.busy) +
                 '</span>' + helpIconHtml(EQ_WARNINGS) +
-                '<span class="small text-body-secondary al-eq-msg">' + msg + '</span>';
+                '<span class="small text-body-secondary al-eq-msg">' + msg + '</span>' +
+                // Save & Apply, at the right of the switch: only in Live.
+                (eq.mode === 'show' ? '<button id="alEqApply" type="button" class="btn btn-sm ms-auto al-eq-apply" ' +
+                    'title="Keeps this EQ in FPP after a reboot. Restarts FPP\'s audio and FPPD.">Save &amp; Apply</button>' : '');
             initTips(st);
         }
         var body = $id('alEqBody');
@@ -1793,8 +1795,11 @@
         el.setAttribute('aria-label', tip);
         var btn = $id('alEqApply');
         if (btn) {
-            btn.classList.toggle('d-none', eq.mode !== 'show');
-            btn.disabled = eq.applying || eq.saving || eq.rebootPending || !(eqNeedsFpp() || eqDirty() || eq.saveTimer);
+            var due = !eq.rebootPending && (eqNeedsFpp() || eqDirty() || !!eq.saveTimer);
+            btn.disabled = eq.applying || eq.saving || !due;
+            btn.classList.toggle('btn-warning', due);
+            btn.classList.toggle('btn-outline-secondary', !due);
+            btn.innerHTML = eq.applying ? 'Applying&hellip;' : (due ? '<b>Save &amp; Apply</b>' : 'Saved in FPP');
         }
     }
 
@@ -1817,6 +1822,7 @@
     function wireEq() {
         var el = $id('alEqPanel');
         el.addEventListener('click', function (e) {
+            if (e.target.closest('#alEqApply')) { eqAskApply(); return; }
             var m = e.target.closest('[data-eqmode]');
             if (m) {
                 var to = m.getAttribute('data-eqmode');
@@ -1918,7 +1924,6 @@
             eq.custom = g.map(function (x) { return Math.max(-12, Math.min(12, Math.round(x * 2) / 2)); });
             eqSetGains(g);
         });
-        $id('alEqApply').addEventListener('click', eqAskApply);
         // The lamp's details on a tap or Enter too, not only on hover (phones).
         var onAirTip = function () { toast($id('alOnAir').title); };
         $id('alOnAir').addEventListener('click', onAirTip);
