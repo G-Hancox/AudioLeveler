@@ -34,12 +34,14 @@ fi
 # groups (other Audio Output changes stay), then Media Backend goes back or
 # FPP applies the groups. That last step restarts FPP's audio and fppd (it is
 # the only way FPP applies audio groups), so it is done only when nothing is
-# playing and no scheduled show is due; otherwise the groups are saved without
-# the EQ and the log says the one setting to change after the show. All
-# through FPP's own API; FPP's files are never written directly.
+# playing and no scheduled show is due. Otherwise the groups are saved without
+# the EQ (so FPP's Audio Output Groups page shows the working group) and the
+# uninstall window says plainly that the EQ stays on air, even after a reboot,
+# until the one step it names. All through FPP's own API; FPP's files are
+# never written directly. Messages go to the uninstall window and the log.
 EQFILE="${DATADIR}/eq.json"
 if [ -f "${EQFILE}" ]; then
-    python3 - "${EQFILE}" <<'PY' >>"$PLUGIN_LOG" 2>&1 || true
+    python3 - "${EQFILE}" <<'PY' 2>&1 | tee -a "$PLUGIN_LOG" || true
 import json, sys, time, urllib.request
 try:
     d = json.load(open(sys.argv[1]))
@@ -48,6 +50,9 @@ except Exception:
 if not d.get("on"):
     sys.exit(0)
 stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+def say(msg):
+    print("%s Audio Leveler: %s" % (stamp, msg))
+    sys.stdout.flush()
 def api(method, path, body=None, want=False):
     data = None if body is None else (body if isinstance(body, bytes) else json.dumps(body).encode())
     req = urllib.request.Request("http://127.0.0.1/api/" + path, data=data, method=method,
@@ -57,25 +62,30 @@ def api(method, path, body=None, want=False):
             raw = r.read()
             return json.loads(raw) if want else (r.status == 200)
     except Exception as e:
-        print("%s Audio EQ: %s %s failed: %s" % (stamp, method, path, e))
+        say("Audio EQ: %s %s failed: %s" % (method, path, e))
         return None if want else False
 
 def shape(groups):
+    # As api.php's AudioLevelerEqShape: the EQ and FPP's own nodeTarget aside.
     def norm(x):
         if isinstance(x, dict):
-            return {k: norm(v) for k, v in sorted(x.items()) if k != "eq"}
+            return {k: norm(v) for k, v in sorted(x.items()) if k not in ("eq", "nodeTarget")}
         if isinstance(x, list):
             return [norm(v) for v in x]
         return x
     return norm(groups)
 
 back = d.get("prevBackend") if d.get("prevBackend") in ("pipewire-simple", "pipewire") else "pipewire-simple"
-manual = ("set FPP Settings > Audio/Video > Media Backend to %s" % ("Simple" if back == "pipewire-simple" else "Advanced")) \
-    if d.get("switchedBackend") else "press Save & Apply on FPP's Audio Output page"
+switched = bool(d.get("switchedBackend"))
+manual = ("in FPP Settings > Audio/Video, set Media Backend back to %s" % ("Simple" if back == "pipewire-simple" else "Advanced")) \
+    if switched else "in FPP Settings > Audio/Video, open Configure Output Audio Groups and press Save & Apply"
+onair = ("THE AUDIO EQ IS STILL ON AIR. FPP keeps playing through it, even after a reboot, until you %s "
+         "(that restarts FPP's audio and FPPD for a few seconds)." % manual.replace("in FPP Settings > Audio/Video, ", "go to FPP Settings > Audio/Video and ", 1))
 
 cur = api("GET", "pipewire/audio/groups", want=True)
 if not isinstance(cur, dict) or not isinstance(cur.get("groups"), list):
-    print("%s Audio EQ was live and FPP couldn't be asked to take it out: remove the EQ from the Audio Output Group and %s" % (stamp, manual))
+    say("FPP couldn't be asked to take the Audio EQ out. Remove the EQ from the card in Configure Output Audio Groups, then " +
+        ("set Media Backend back." if switched else "press Save & Apply.") + " " + onair)
     sys.exit(0)
 prev = d.get("prevGroups")
 if isinstance(prev, str):
@@ -86,27 +96,11 @@ if isinstance(prev, str):
 if not isinstance(prev, dict) or not isinstance(prev.get("groups"), list):
     prev = {"groups": []}
 try:
-    unchanged = json.loads(d.get("wroteShape") or "null") == shape(cur["groups"])
+    unchanged = shape(json.loads(d.get("wroteShape") or "null")) == shape(cur["groups"])
 except Exception:
     unchanged = False
-if d.get("switchedBackend") and unchanged:
-    target = prev
-else:
-    target = cur
-    for g in target["groups"]:
-        if int(g.get("id", 1)) != int(d.get("groupId", 1)):
-            continue
-        for m in g.get("members") or []:
-            if isinstance(m, dict) and m.get("cardId") == d.get("cardId"):
-                if isinstance(d.get("prevMemberEq"), dict):
-                    m["eq"] = d["prevMemberEq"]
-                else:
-                    m.pop("eq", None)
-# Saving the groups doesn't restart anything.
-if not api("POST", "pipewire/audio/groups", target):
-    print("%s Audio EQ was live and FPP couldn't be asked to take it out: remove the EQ from the Audio Output Group and %s" % (stamp, manual))
-    sys.exit(0)
 
+# Can FPP's audio be restarted now?
 st = api("GET", "fppd/status", want=True)
 why = ""
 if not isinstance(st, dict):
@@ -121,19 +115,47 @@ else:
         nxt = 0
     if nxt > 0 and nxt - time.time() < 180:
         why = "a scheduled show is about to start"
-if why:
-    print("%s Audio EQ was live: taken out of FPP's audio groups, but %s, so FPP's audio wasn't restarted. "
-          "After the show, %s to finish (that restarts FPP's audio)." % (stamp, why, manual))
+
+# The current groups without this EQ (an EQ the card had before is put back).
+stripped = json.loads(json.dumps(cur))
+for g in stripped["groups"]:
+    if int(g.get("id", 1)) != int(d.get("groupId", 1)):
+        continue
+    for m in g.get("members") or []:
+        if isinstance(m, dict) and m.get("cardId") == d.get("cardId"):
+            if isinstance(d.get("prevMemberEq"), dict):
+                m["eq"] = d["prevMemberEq"]
+            else:
+                m.pop("eq", None)
+
+if switched and unchanged and not why:
+    target = prev   # nothing else changed: the Advanced groups exactly as before going Live
+else:
+    # Changed while Live (kept), or no restart now: FPP's Audio Output Groups
+    # page should show the group that is actually set up, minus the EQ.
+    target = stripped
+    if switched and prev["groups"]:
+        say("The Advanced Audio Output Groups you had before the EQ went Live weren't put back%s. They were: %s" %
+            ("" if why else " (you changed the groups while Live, so those are kept)", json.dumps(prev, separators=(",", ":"))))
+# Saving the groups doesn't restart anything.
+if not api("POST", "pipewire/audio/groups", target):
+    say("FPP couldn't be asked to take the Audio EQ out. Remove the EQ from the card in Configure Output Audio Groups, then " +
+        ("set Media Backend back." if switched else "press Save & Apply.") + " " + onair)
     sys.exit(0)
-if d.get("switchedBackend"):
+
+if why:
+    say("The Audio EQ is out of FPP's Audio Output Groups, but %s, so FPP's audio wasn't restarted. %s" % (why, onair))
+    sys.exit(0)
+if switched:
     ok = api("PUT", "settings/MediaBackend", back.encode())
     api("PUT", "settings/rebootFlag", b"1")
 else:
     ok = api("POST", "pipewire/audio/groups/apply", {})
 if ok:
-    print("%s Audio EQ was live: taken out of FPP's audio%s" % (stamp, " (other Audio Output changes kept)" if not unchanged else ""))
+    say("The Audio EQ is off: FPP's audio restarted without it%s%s." %
+        ("" if unchanged else " (other Audio Output changes kept)", "; FPP asks for a restart of the box to finish (Reboot button)" if switched else ""))
 else:
-    print("%s Audio EQ was live: taken out of FPP's audio groups; to finish, %s" % (stamp, manual))
+    say("The Audio EQ is out of FPP's Audio Output Groups, but FPP didn't apply it. " + onair)
 PY
     chown "${FPPUSER:-fpp}:${FPPGROUP:-fpp}" "$PLUGIN_LOG" 2>/dev/null || true
 fi

@@ -1542,6 +1542,13 @@ function AudioLevelerEqState()
     $st = AudioLevelerFppStatus();
     $out['idle'] = $st !== null && $st['status_name'] === 'idle';
     $out['fppdUp'] = $st !== null;
+    // Off would have to choose: the operator changed FPP's groups while Live,
+    // and the Advanced groups from before going Live would otherwise be lost.
+    $out['offChoice'] = false;
+    if ($d['on'] && !empty($d['switchedBackend']) && count(AudioLevelerEqPrevGroups($d)['groups']) > 0) {
+        list($code, $cur) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
+        $out['offChoice'] = $code === 200 && is_array($cur) && isset($cur['groups']) && !AudioLevelerEqSameShape($d, $cur);
+    }
     return json($out);
 }
 
@@ -1555,8 +1562,7 @@ define('AUDIOLEVELER_EQ_RESTART_SECONDS', 180);
 define('AUDIOLEVELER_EQ_AFTER_SHOW_HOURS', 12);
 
 // $allowPlaying: the operator chose to interrupt what's playing (Save &
-// Apply now), or the playlist a Save & Apply after the show waited for has
-// ended. A scheduled show about to start still blocks it.
+// Apply now). A scheduled show about to start still blocks it.
 function AudioLevelerEqRestartBlocker($st, $allowPlaying = false)
 {
     if ($st === null) {
@@ -1617,7 +1623,9 @@ function AudioLevelerEqShape($data)
         }
         $list = array_keys($x) === range(0, count($x) - 1);
         if (!$list) {
-            unset($x['eq']);
+            // FPP's apply writes each member's resolved PipeWire node name
+            // (nodeTarget) back into the groups, so it isn't an operator change.
+            unset($x['eq'], $x['nodeTarget']);
             ksort($x);
         }
         foreach ($x as $k => $v) {
@@ -1626,6 +1634,33 @@ function AudioLevelerEqShape($data)
         return $x;
     };
     return json_encode($norm(isset($data['groups']) ? $data['groups'] : array()));
+}
+
+// Whether FPP's audio groups are still as the plugin left them (EQ and
+// nodeTarget aside). A shape recorded by an older build is normalized again.
+function AudioLevelerEqSameShape($d, $cur)
+{
+    if (!isset($d['wroteShape']) || !is_string($d['wroteShape'])) {
+        return false;
+    }
+    $was = json_decode($d['wroteShape'], true);
+    if (!is_array($was)) {
+        return false;
+    }
+    return AudioLevelerEqShape(array('groups' => $was)) === AudioLevelerEqShape($cur);
+}
+
+// The Advanced groups the operator had before going Live (none if FPP was on Simple and had none saved).
+function AudioLevelerEqPrevGroups($d)
+{
+    $prev = isset($d['prevGroups']) ? $d['prevGroups'] : null;
+    if (is_string($prev)) {
+        $prev = json_decode($prev, true);   // recorded as the file's text by the first build
+    }
+    if (!is_array($prev) || !isset($prev['groups']) || !is_array($prev['groups'])) {
+        $prev = array('groups' => array());
+    }
+    return $prev;
 }
 
 // POST /api/plugin/AudioLeveler/eq/on    body: {"gains": [5 numbers], "preset"}
@@ -1755,7 +1790,8 @@ function AudioLevelerEqOff()
         if (!$d['on']) {
             return json(array('status' => 'OK', 'reboot' => false));
         }
-        $res = AudioLevelerEqRestore($d);
+        $body = AudioLevelerBody();
+        $res = AudioLevelerEqRestore($d, !empty($body['restorePrev']));
         if ($res === null) {
             return AudioLevelerError(502, 'FPP didn\'t take its audio settings back, so the EQ is still live. Try again in a moment.');
         }
@@ -1772,33 +1808,33 @@ function AudioLevelerEqOff()
 // Media Backend goes back (if the plugin switched it) or FPP applies the
 // groups. Returns array(reboot, keptChanges), or null when FPP said no (the
 // record is kept, so it can be tried again).
-function AudioLevelerEqRestoreTarget($d, &$kept)
+function AudioLevelerEqRestoreTarget($d, &$kept, $restorePrev = false)
 {
     list($code, $cur) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
     if ($code !== 200 || !is_array($cur) || !isset($cur['groups']) || !is_array($cur['groups'])) {
         return null;
     }
-    $prev = isset($d['prevGroups']) ? $d['prevGroups'] : null;
-    if (is_string($prev)) {
-        $prev = json_decode($prev, true);   // recorded as the file's text by the first build
+    $prev = AudioLevelerEqPrevGroups($d);
+    $unchanged = AudioLevelerEqSameShape($d, $cur);
+    $kept = !$unchanged && !$restorePrev;
+    if (!empty($d['switchedBackend']) && ($unchanged || $restorePrev)) {
+        return $prev;   // the Advanced groups exactly as before going Live
     }
-    if (!is_array($prev) || !isset($prev['groups']) || !is_array($prev['groups'])) {
-        $prev = array('groups' => array());
-    }
-    $unchanged = isset($d['wroteShape']) && $d['wroteShape'] === AudioLevelerEqShape($cur);
-    $kept = !$unchanged;
-    if (!empty($d['switchedBackend']) && $unchanged) {
-        return $prev;   // nothing else changed: the Advanced groups exactly as before
+    if (!empty($d['switchedBackend']) && count($prev['groups']) > 0) {
+        // The operator changed the groups while Live and chose to keep that:
+        // the earlier groups aren't put back, so they go in the log in full.
+        AudioLevelerLog('Audio EQ off: the Audio Output Groups changed while Live were kept; the groups from before going Live were: ' .
+            json_encode($prev, JSON_UNESCAPED_SLASHES));
     }
     $old = isset($d['prevMemberEq']) && is_array($d['prevMemberEq']) ? $d['prevMemberEq'] : null;
     AudioLevelerEqSetMember($cur, isset($d['groupId']) ? $d['groupId'] : 1, isset($d['cardId']) ? $d['cardId'] : '', $old);
     return $cur;
 }
 
-function AudioLevelerEqRestore($d)
+function AudioLevelerEqRestore($d, $restorePrev = false)
 {
     $kept = false;
-    $target = AudioLevelerEqRestoreTarget($d, $kept);
+    $target = AudioLevelerEqRestoreTarget($d, $kept, $restorePrev);
     if ($target === null) {
         return null;
     }
@@ -1898,13 +1934,10 @@ function AudioLevelerEqApply()
                 return AudioLevelerError(409, 'The EQ isn\'t live.');
             }
             if (!empty($body['after'])) {
+                // Runs from the playlist-stop callback once FPP is idle with no
+                // show due; it never interrupts anything that's playing.
                 $d['applyAfterShow'] = time();
-                // The playlist to wait for: once it's no longer the one playing,
-                // the save runs, even if the next scheduled playlist (off-hours
-                // music, say) has already started.
-                $st = AudioLevelerFppStatus();
-                $d['applyAfterPlaylist'] = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist'])
-                    ? (string) $st['current_playlist']['playlist'] : '';
+                unset($d['applyAfterPlaylist']);
                 AudioLevelerLog('Audio EQ: Save & Apply asked for after the show. Asked from ' . AudioLevelerCaller());
             } else {
                 unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
@@ -1921,8 +1954,8 @@ function AudioLevelerEqApply()
     $st = AudioLevelerFppStatus();
     $allowPlaying = !empty($body['force']);
     if (!empty($body['afterRun'])) {
-        // From bin/eq_apply_after.sh: only for a pending request, and only once
-        // the playlist it waited for isn't playing any more.
+        // From bin/eq_apply_after.sh: only for a pending request, and only
+        // when FPP is idle with no show due.
         $d = AudioLevelerEqData();
         if (empty($d['applyAfterShow'])) {
             return json(array('status' => 'OK', 'nothing' => true));
@@ -1941,15 +1974,15 @@ function AudioLevelerEqApply()
             AudioLevelerLog('Audio EQ: the Save & Apply asked for after the show expired; press it again if still wanted.');
             return json(array('status' => 'OK', 'expired' => true));
         }
-        $waited = isset($d['applyAfterPlaylist']) ? $d['applyAfterPlaylist'] : '';
-        $cur = $st && $st['status_name'] !== 'idle' && isset($st['current_playlist']['playlist']) ? (string) $st['current_playlist']['playlist'] : '';
-        if ($waited !== '' && $cur === $waited) {
-            return AudioLevelerError(409, 'The show is still playing.');
-        }
-        $allowPlaying = $waited !== '' && $cur !== AUDIOLEVELER_PREVIEW_PLAYLIST;
+        // Something playing (the next show, off-hours music) or a show due:
+        // it keeps waiting for the next playlist stop. Never interrupts.
+        $allowPlaying = false;
     }
     $why = AudioLevelerEqRestartBlocker($st, $allowPlaying);
     if ($why !== '') {
+        if (!empty($body['afterRun'])) {
+            AudioLevelerLog('Audio EQ: Save & Apply after the show still waiting for FPP to be idle (' . $why . ')');
+        }
         return AudioLevelerError(409, $why);
     }
     $lock = AudioLevelerEqLock();
@@ -1966,13 +1999,14 @@ function AudioLevelerEqApply()
         if (!AudioLevelerEqSetMember($data, $d['groupId'], $d['cardId'], array('enabled' => true, 'bands' => AudioLevelerEqBands($d['gains'])))) {
             return AudioLevelerError(409, 'FPP\'s audio groups no longer have the card the EQ was on. Switch to Preview and back to Live to set it up again.');
         }
+        $sameBefore = AudioLevelerEqSameShape($d, $data);
         list($code) = AudioLevelerFppApi('POST', 'pipewire/audio/groups', $data);
         if ($code !== 200) {
             return AudioLevelerError(502, 'FPP didn\'t save the EQ.');
         }
         $d['fppGains'] = $d['gains'];
         list($code, $stored) = AudioLevelerFppApi('GET', 'pipewire/audio/groups');
-        if ($code === 200 && is_array($stored) && isset($d['wroteShape'])) {
+        if ($sameBefore && $code === 200 && is_array($stored) && isset($d['wroteShape'])) {
             $d['wroteShape'] = AudioLevelerEqShape($stored);   // EQ changes don't count as other changes
         }
         AudioLevelerSaveEqData($d);

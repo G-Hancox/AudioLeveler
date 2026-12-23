@@ -2,10 +2,9 @@
 # Audio Leveler - Copyright (C) 2026 G Hancox. Created by G Hancox, built with Claude. Licensed under the GNU GPL v2.
 # "Save & Apply after the show": the operator pressed it while the show was
 # playing. When a playlist stops, this asks the plugin's own eq/apply to do
-# it. That runs only once the playlist it waited for isn't the one playing
-# any more (the next scheduled playlist, off-hours music say, may already
-# have started; it's interrupted for a few seconds near its start), and
-# never when a scheduled show is about to start. Called from the plugin's fppd callbacks, so it must return at once:
+# it. That runs only when FPP is idle (nothing playing) and no scheduled
+# show is about to start, so it never interrupts anything; otherwise it
+# keeps waiting for the next playlist stop, and lapses after 12 hours. Called from the plugin's fppd callbacks, so it must return at once:
 # the work runs detached in the background.
 
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin

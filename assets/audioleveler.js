@@ -1444,7 +1444,9 @@
         '<li><b>Live switches FPP\'s audio to Advanced (Full PipeWire)</b> with your show\'s sound card, and needs a reboot. ' +
         '<b>Going back to Preview or Off takes out only this EQ</b> (any other Audio Output change you made stays) and puts Media Backend back (another reboot); your EQ is remembered for next time.</li>' +
         '<li><b>Switching Live on or off, and Save &amp; Apply, restart FPP\'s audio and FPPD</b> for a few seconds, the same as FPP\'s own Save &amp; Apply. ' +
-        'Only when you click, and never while anything plays or a scheduled show is about to start.</li>' +
+        'Live and Off need FPP idle. Save &amp; Apply asks first while something plays: <b>now</b> interrupts the music; <b>after the show</b> waits until FPP is idle ' +
+        '(never interrupting anything) and lapses after 12 hours. Uninstalling the plugin with the EQ Live restarts them too, if FPP is idle. ' +
+        'Nothing restarts when a scheduled show is about to start. A show you stopped by hand that\'s still inside its scheduled time starts again after a restart.</li>' +
         '<li><b>In Live, picks and sliders change the sound at once</b> with no restart. They\'re kept by the plugin, but FPP only keeps them through a reboot ' +
         'after <b>Save &amp; Apply</b>: the ON AIR lamp glows amber until then.</li>' +
         '<li><b>Raising a slider makes the signal hotter.</b> Too hot overdrives an FM transmitter: distortion, and RDS can drop out. ' +
@@ -1475,6 +1477,7 @@
             eq.groupId = j.groupId || 0;
             eq.kfmt = !!j.kfmt;
             eq.fppdDown = j.fppdUp === false;
+            eq.offChoice = !!j.offChoice;
             eq.showRunning = j.idle === false && !eq.fppdDown;
             if (!eqDirty()) { eq.gains = (j.gains || [0, 0, 0, 0, 0]).slice(); }
             eq.saved = (j.gains || [0, 0, 0, 0, 0]).slice();
@@ -1674,22 +1677,32 @@
         if (eq.showRunning || (player.mode === 'show' && player.name)) {
             why('<b>Something is playing in FPP' + (eq.playingName ? ' (' + esc(eq.playingName) + ')' : '') + '.</b> ' +
                 (eq.on ? 'Taking the EQ off live' : 'Going live') + ' restarts FPP\'s audio and FPPD, so stop it first ' +
-                '(Status/Control page &gt; Stop), then try again.');
+                '(Status/Control page &gt; Stop), then try again.' + EQ_RESTART_NOTE);
             return;
         }
         eq.pendingMode = target;
         c.innerHTML = eq.on
-            ? '<b>Take the EQ off live?</b> Only this EQ comes out of FPP\'s audio settings (anything else you changed there stays), ' +
+            ? '<b>Take the EQ off live?</b> Only this EQ comes out of FPP\'s audio settings' + (eq.offChoice ? ', ' : ' (anything else you changed there stays), ') +
               'Media Backend goes back, and FPP\'s audio and FPPD restart for a few seconds; then FPP may ask for a reboot. ' +
-              'Your EQ is remembered for next time' + (target === 'try' ? ', and you can keep previewing it here in your browser' : '') + '.' +
-              ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="off">Put FPP back</button> ' +
-              '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>'
+              'Your EQ is remembered for next time' + (target === 'try' ? ', and you can keep previewing it here in your browser' : '') + '.' + EQ_RESTART_NOTE +
+              (eq.offChoice
+                ? '<div class="mt-2"><b>You changed FPP\'s Audio Output Groups while the EQ was Live.</b> Keep those changes (without this EQ), ' +
+                  'or put back the Advanced groups you had before going Live (the changes are lost)?</div>' +
+                  '<div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="off">Keep my changes</button>' +
+                  '<button type="button" class="btn btn-sm btn-outline-warning" data-eq-confirm="offprev">Put back my groups from before</button>' +
+                  '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>'
+                : ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="off">Put FPP back</button> ' +
+                  '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>')
             : '<b>Make the EQ live?</b> FPP\'s audio switches to Advanced (Full PipeWire) with the same sound card' +
               (eq.cardName ? ' (' + esc(eq.cardName) + ')' : '') + ' and this EQ on it. FPP\'s audio and FPPD restart, then FPP needs a reboot. ' +
-              'Pick Preview or Off any time to put everything back. <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="on">Go live</button> ' +
+              'Pick Preview or Off any time to put everything back.' + EQ_RESTART_NOTE + ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="on">Go live</button> ' +
               '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         c.classList.remove('d-none');
     }
+
+    // fppd forgets a Stop when it restarts: a scheduled show still in its time starts again.
+    var EQ_RESTART_NOTE = ' <span class="text-body-secondary">If you stopped a show by hand and it\'s still inside its scheduled time, ' +
+        'FPP starts it again from the top after the restart.</span>';
 
     function eqSaveMine(list, done) {
         return api('POST', 'eq/presets', { presets: list }).then(function (j) {
@@ -1728,7 +1741,7 @@
        remembers it by itself (its own data only, never FPP's). Writing it
        into FPP's settings, so it survives a reboot, is FPP's Save & Apply,
        which restarts FPP's audio and fppd: only when the operator presses
-       Save & Apply, never by itself. */
+       Save & Apply (now, or after the show once FPP is idle). */
     function eqNeedsFpp() {
         return eq.on && !eq.rebootPending && !!eq.fppGains && eq.fppGains.join() !== eq.saved.join();
     }
@@ -1829,7 +1842,7 @@
         b.innerHTML = html;
     }
 
-    function eqWatchRestart(what) {
+    function eqWatchRestart(what, back) {
         var started = Date.now(), sawDown = false;
         eq.restarting = true;
         clearInterval(eq.restartTimer);
@@ -1855,7 +1868,7 @@
             eq.restarting = false;
             renderEq();
             if (ok) {
-                eqRestartBanner('<span aria-hidden="true">&#10003;</span> <span><b>FPP is back.</b> The audio restarted and the EQ is on air.</span>', 'success');
+                eqRestartBanner('<span aria-hidden="true">&#10003;</span> <span><b>FPP is back.</b> ' + (back || 'The audio restarted.') + '</span>', 'success');
                 setTimeout(function () { if (!eq.restarting) { $id('alEqRestart') && $id('alEqRestart').classList.add('d-none'); } }, 6000);
             } else {
                 eqRestartBanner('<span><b>FPP is taking a while to come back.</b> Check its Status page; if it stays stopped, restart FPPD from there.</span>', 'danger');
@@ -1870,24 +1883,26 @@
     function eqAskApply() {
         var c = $id('alEqConfirm');
         if (eq.applyAfterShow) {
-            c.innerHTML = '<b>Saving after the show.</b> When the show stops, FPP\'s audio and FPPD restart for a few seconds and the EQ on air then is saved in FPP. ' +
+            c.innerHTML = '<b>Saving after the show.</b> Once FPP is idle (nothing playing, no show about to start), FPP\'s audio and FPPD restart for a few seconds ' +
+                'and the EQ on air then is saved in FPP. It never interrupts anything that\'s playing, and if FPP isn\'t idle within 12 hours it lapses. ' +
                 'Any pick you make before then is the one saved.' +
                 ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button>' +
                 '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="unafter">Don\'t save after the show</button></div>';
         } else if (eq.showRunning || (player.mode === 'show' && player.name)) {
-            // Nothing restarts mid-show. FPP may also restart a scheduled
-            // playlist that's stopped by hand, so it can wait for the end.
+            // Now (the operator's choice) or once FPP is idle, which never
+            // interrupts anything. A Stop is forgotten by the restart.
             c.innerHTML = '<b>Something is playing' + (eq.playingName ? ' (' + esc(eq.playingName) + ')' : '') + '.</b> Save &amp; Apply restarts FPP\'s audio and FPPD. ' +
                 '<b>Now</b>: the music stops for a few seconds, then FPP starts the scheduled playlist again from the top. ' +
-                '<b>After the show</b>: it waits until this playlist ends, then saves by itself (you don\'t need to stay on this page); ' +
-                'off-hours music that starts after it may hiccup for a few seconds.' +
+                '<b>After the show</b>: it waits until FPP is idle, with nothing playing and no show about to start, then saves by itself ' +
+                '(you don\'t need to stay on this page). It never interrupts anything, so with music playing all night it may not run; ' +
+                'it lapses after 12 hours.' +
                 ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="after">Save &amp; Apply after the show</button>' +
                 '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         } else {
             c.innerHTML = '<b>Save &amp; Apply?</b> This EQ goes into FPP\'s Audio Output settings so it stays after a reboot. ' +
-                'Like FPP\'s own Save &amp; Apply, <b>it restarts FPP\'s audio and FPPD</b> for a few seconds.' +
+                'Like FPP\'s own Save &amp; Apply, <b>it restarts FPP\'s audio and FPPD</b> for a few seconds.' + EQ_RESTART_NOTE +
                 ' <div class="mt-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="apply">Save &amp; Apply (restarts FPPD)</button> ' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
         }
@@ -1964,7 +1979,7 @@
                         return api('POST', 'eq/apply', { after: what === 'after' });
                     }).then(function (j) {
                         eq.applyAfterShow = !!j.applyAfterShow;
-                        toast(eq.applyAfterShow ? 'The EQ will be saved in FPP when the show stops.' : 'It won\'t be saved after the show.');
+                        toast(eq.applyAfterShow ? 'The EQ will be saved in FPP once FPP is idle after the show.' : 'It won\'t be saved after the show.');
                     }).catch(function (ex) { toast(ex.message, false); }).then(renderEq);
                     return;
                 }
@@ -1982,7 +1997,7 @@
                         if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
                         toast('EQ saved to FPP: ' + eqPresetName(eq.saved) + '. FPP\'s audio is restarting.');
                         eq.applying = false;
-                        eqWatchRestart('Save &amp; Apply');
+                        eqWatchRestart('Save &amp; Apply', 'The EQ is saved in FPP and on air.');
                     }).catch(function (ex) {
                         toast(ex.message, false);
                         $id('alEqRestart').classList.add('d-none');
@@ -1994,13 +2009,18 @@
                 var target = eq.pendingMode;
                 eq.busy = true;
                 renderEq();
-                api('POST', what === 'on' ? 'eq/on' : 'eq/off', what === 'on' ? { gains: eq.gains, preset: eq.preset } : {}).then(function (j) {
+                var restorePrev = what === 'offprev';
+                if (restorePrev) { what = 'off'; }
+                api('POST', what === 'on' ? 'eq/on' : 'eq/off', what === 'on' ? { gains: eq.gains, preset: eq.preset } : { restorePrev: restorePrev }).then(function (j) {
                     toast(what === 'on'
                         ? (j.reboot ? 'The EQ is set up to go live. Reboot FPP to finish (Reboot button at the top).' : 'The EQ is live.')
                         : (j.keptChanges ? 'The EQ is out of FPP\'s audio settings; your other Audio Output changes stay.' : 'FPP\'s audio settings are back as they were.') +
                           (j.reboot ? ' Reboot FPP to finish.' : ''));
                     if (what === 'off') { eq.mode = target === 'try' ? 'try' : 'off'; }
-                    eqWatchRestart(what === 'on' ? 'going Live' : 'taking the EQ off');
+                    eqWatchRestart(what === 'on' ? 'going Live' : 'taking the EQ off',
+                        what === 'on'
+                            ? (j.reboot ? 'The EQ isn\'t on air yet: reboot FPP to finish (Reboot button at the top).' : 'The EQ is on air.')
+                            : 'The EQ is off.' + (j.reboot ? ' Reboot FPP to finish.' : ''));
                 }).catch(function (ex) { toast(ex.message, false); }).then(function () {
                     eq.busy = false;
                     return loadEq();
