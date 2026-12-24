@@ -34,7 +34,8 @@ fi
 # groups (other Audio Output changes stay), then Media Backend goes back or
 # FPP applies the groups. That last step restarts FPP's audio and fppd (it is
 # the only way FPP applies audio groups), so it is done only when nothing is
-# playing and no scheduled show is due. Otherwise the groups are saved without
+# playing, no scheduled show is due and no scheduled playlist's time window
+# is open (fppd would start that show again after a restart). Otherwise the groups are saved without
 # the EQ (so FPP's Audio Output Groups page shows the working group) and the
 # uninstall window says plainly that the EQ stays on air, even after a reboot,
 # until the one step it names. All through FPP's own API; FPP's files are
@@ -115,6 +116,29 @@ else:
         nxt = 0
     if nxt > 0 and nxt - time.time() < 180:
         why = "a scheduled show is about to start"
+if not why:
+    # fppd keeps the shows it already ran only in memory: after a restart it
+    # starts any scheduled playlist still inside its time window again (one
+    # that finished early or was stopped by hand). nextPlaylist leaves those
+    # out, so ask FPP's schedule itself (/api/fppd/schedule/range).
+    now = int(time.time())
+    rng = api("GET", "fppd/schedule/range?start=%d&end=%d" % (now, now + 180), want=True)
+    items = ((rng or {}).get("schedule") or {}).get("items") if isinstance(rng, dict) else None
+    if not isinstance(items, list):
+        why = "FPP's schedule couldn't be read"
+    else:
+        for it in items:
+            if not it.get("enabled") or it.get("type") not in ("playlist", "sequence"):
+                continue
+            try:
+                start, end = int(it.get("startTime") or 0), int(it.get("endTime") or 0)
+            except Exception:
+                continue
+            if end > now and start < now + 180:
+                name = (it.get("args") or ["a scheduled playlist"])[0]
+                why = "the schedule still has %s in its time window (until %s), and restarting FPPD now would start it again" % (
+                    name, time.strftime("%I:%M %p", time.localtime(end)).lstrip("0"))
+                break
 
 # The current groups without this EQ (an EQ the card had before is put back).
 stripped = json.loads(json.dumps(cur))
@@ -144,15 +168,17 @@ if not api("POST", "pipewire/audio/groups", target):
     sys.exit(0)
 
 if why:
-    say("The Audio EQ is out of FPP's Audio Output Groups, but %s, so FPP's audio wasn't restarted. %s" % (why, onair))
+    say("The Audio EQ is out of FPP's Audio Output Groups, but %s, so FPP's audio wasn't restarted. %s "
+        "Do it once nothing is playing and the show's scheduled time is over: the restart starts any show still inside its time again." % (why, onair))
     sys.exit(0)
+say("Restarting FPP's audio and FPPD now to take the Audio EQ out (a few seconds).")
 if switched:
     ok = api("PUT", "settings/MediaBackend", back.encode())
     api("PUT", "settings/rebootFlag", b"1")
 else:
     ok = api("POST", "pipewire/audio/groups/apply", {})
 if ok:
-    say("The Audio EQ is off: FPP's audio restarted without it%s%s." %
+    say("The Audio EQ is off: FPP's audio and FPPD restarted without it%s%s." %
         ("" if unchanged else " (other Audio Output changes kept)", "; FPP asks for a restart of the box to finish (Reboot button)" if switched else ""))
 else:
     say("The Audio EQ is out of FPP's Audio Output Groups, but FPP didn't apply it. " + onair)
@@ -171,7 +197,7 @@ curl -s -m 10 -X DELETE "http://127.0.0.1/api/playlist/AudioLeveler-Preview" >/d
 rm -f "${MEDIADIR}/config/plugin.AudioLeveler"
 if [ -d "${DATADIR}" ]; then
     rm -f "${DATADIR}/analysis.json" "${DATADIR}/leveled.json" "${DATADIR}/choices.json" "${DATADIR}/songinfo.json" "${DATADIR}/songinfo.lock" "${DATADIR}/auto.json" \
-          "${DATADIR}/auto.last" "${DATADIR}/videoprobe.json" "${DATADIR}/job.json" "${DATADIR}/eq.json" "${DATADIR}/eq.lock"
+          "${DATADIR}/auto.last" "${DATADIR}/videoprobe.json" "${DATADIR}/job.json" "${DATADIR}/eq.json" "${DATADIR}/eq.lock" "${DATADIR}/eq-after.lock"
     rmdir "${DATADIR}/backups/videos" 2>/dev/null || true
     rmdir "${DATADIR}/backups" 2>/dev/null || true
     if ! rmdir "${DATADIR}" 2>/dev/null; then

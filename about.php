@@ -140,12 +140,13 @@
                song through it in your browser only, with a VU meter. <b>Live</b> switches FPP's audio to
                Advanced with the EQ on your sound card; FPP's audio and FPPD restart, and FPP asks for a reboot. In Live a pick goes out at once with no
                restart, and the plugin remembers it; <b>Save &amp; Apply</b> keeps it in FPP through a reboot, which restarts FPP's audio and FPPD (only when you
-               press it; during a show you choose <b>now</b>, which interrupts the music for a few seconds, or <b>after the show</b>, which runs by itself once FPP is idle with no show about to start, so it never interrupts anything; a request still waiting after 12 hours lapses). The <b>ON AIR</b> lamp is green when saved in FPP and amber when not yet. Moving a slider makes your own <b>Custom</b> setting; the
+               press it; during a show you choose <b>now</b>, which interrupts the music for a few seconds, or <b>after the show</b>, which restarts FPP's audio and FPPD later by itself, only once FPP is idle and no scheduled playlist's time window is open, so it never interrupts a show or makes one play again; a request still waiting after 12 hours lapses). The <b>ON AIR</b> lamp is green when saved in FPP and amber when not yet. Moving a slider makes your own <b>Custom</b> setting; the
                presets never change. Going back to Preview or Off takes out only the plugin's EQ (your other Audio Output changes stay), restarts FPPD and asks
                for a reboot. <b>+ Save as preset</b> keeps up to 8 of your own. Leaving the tab stops
-               the test song and turns Preview off. With K-FMT a TX lamp shows the transmitter's peak. FPP's audio and FPPD restart only for Live, Off, Save &amp; Apply (now, or after the show once FPP is idle), and uninstalling the plugin
-               with the EQ Live while FPP is idle; Live and Off need FPP idle, and nothing restarts just before a scheduled show. A show you stopped by hand that's
-               still inside its scheduled time starts again after a restart. Uninstalling during a show leaves the EQ on air until you do the one step the
+               the test song and turns Preview off. With K-FMT a TX lamp shows the transmitter's peak. FPP's audio and FPPD restart only for Live, Off, Save &amp; Apply (now, or after the show by itself once FPP is idle outside every scheduled
+               time window), and uninstalling the plugin with the EQ Live while FPP is idle outside every scheduled time window (the uninstall window says so first);
+               Live and Off need FPP idle, and nothing restarts just before a scheduled show. A show you stopped by hand, or that finished before the end of its
+               scheduled time, starts again after a restart while that time is still open, because FPPD forgets which shows already ran. Uninstalling during a show leaves the EQ on air until you do the one step the
                uninstall window names. Turning sliders up can overdrive a transmitter.</p>
 
             <h6 class="fw-semibold">Song info (Title and Artist)</h6>

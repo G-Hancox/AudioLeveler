@@ -1444,9 +1444,9 @@
         '<li><b>Live switches FPP\'s audio to Advanced (Full PipeWire)</b> with your show\'s sound card, and needs a reboot. ' +
         '<b>Going back to Preview or Off takes out only this EQ</b> (any other Audio Output change you made stays) and puts Media Backend back (another reboot); your EQ is remembered for next time.</li>' +
         '<li><b>Switching Live on or off, and Save &amp; Apply, restart FPP\'s audio and FPPD</b> for a few seconds, the same as FPP\'s own Save &amp; Apply. ' +
-        'Live and Off need FPP idle. Save &amp; Apply asks first while something plays: <b>now</b> interrupts the music; <b>after the show</b> waits until FPP is idle ' +
-        '(never interrupting anything) and lapses after 12 hours. Uninstalling the plugin with the EQ Live restarts them too, if FPP is idle. ' +
-        'Nothing restarts when a scheduled show is about to start. A show you stopped by hand that\'s still inside its scheduled time starts again after a restart.</li>' +
+        'Live and Off need FPP idle. Save &amp; Apply asks first while something plays: <b>now</b> interrupts the music; <b>after the show</b> restarts them later by itself, only once FPP is idle ' +
+        'and no scheduled playlist\'s time window is open (never interrupting or replaying a show), and lapses after 12 hours. Uninstalling the plugin with the EQ Live restarts them too, if FPP is idle. ' +
+        'Nothing restarts when a scheduled show is about to start. A show you stopped by hand, or that finished early, starts again after a restart while its scheduled time is still open.</li>' +
         '<li><b>In Live, picks and sliders change the sound at once</b> with no restart. They\'re kept by the plugin, but FPP only keeps them through a reboot ' +
         'after <b>Save &amp; Apply</b>: the ON AIR lamp glows amber until then.</li>' +
         '<li><b>Raising a slider makes the signal hotter.</b> Too hot overdrives an FM transmitter: distortion, and RDS can drop out. ' +
@@ -1487,6 +1487,8 @@
             // What FPP itself has saved (none: from before the plugin kept track; taken as in step).
             eq.fppGains = j.fppGains || (eq.on ? (j.gains || [0, 0, 0, 0, 0]).slice() : null);
             eq.applyAfterShow = !!j.applyAfterShow;
+            eq.applyLapsed = !!j.applyLapsed;
+            eq.applyWaitWhy = j.applyWaitWhy || '';
             // Live is FPP's own setting; Preview lives only on this page.
             if (eq.on) { eq.mode = 'show'; } else if (eq.mode === 'show') { eq.mode = 'off'; }
             applyEqToPlayer();
@@ -1701,8 +1703,11 @@
     }
 
     // fppd forgets a Stop when it restarts: a scheduled show still in its time starts again.
-    var EQ_RESTART_NOTE = ' <span class="text-body-secondary">If you stopped a show by hand and it\'s still inside its scheduled time, ' +
-        'FPP starts it again from the top after the restart.</span>';
+    var EQ_RESTART_NOTE = ' <span class="text-body-secondary">A show that you stopped by hand, or that finished before the end of its scheduled time, ' +
+        'starts again from the top after the restart while its scheduled time is still open (FPPD forgets which shows already ran).</span>';
+    var EQ_AFTER_NOTE = '<b>This restarts FPP\'s audio and FPPD later, by itself, when nobody may be watching</b>: only once FPP is idle and no scheduled ' +
+        'playlist\'s time window is open, so it never interrupts a show or makes one play again. ' +
+        'If that doesn\'t happen within 12 hours it lapses and the page tells you. You don\'t need to stay on this page.';
 
     function eqSaveMine(list, done) {
         return api('POST', 'eq/presets', { presets: list }).then(function (j) {
@@ -1826,7 +1831,7 @@
             btn.classList.toggle('btn-outline-secondary', !due);
             btn.innerHTML = eq.applying ? 'Applying&hellip;' : !due ? 'Saved in FPP'
                 : eq.applyAfterShow ? '&#10003; Saves after the show'
-                : '<b>Save &amp; Apply</b>';
+                : '<b>Save &amp; Apply</b>' + (eq.applyLapsed ? ' <span class="fw-normal">(the after-show save lapsed)</span>' : '');
         }
     }
 
@@ -1883,9 +1888,8 @@
     function eqAskApply() {
         var c = $id('alEqConfirm');
         if (eq.applyAfterShow) {
-            c.innerHTML = '<b>Saving after the show.</b> Once FPP is idle (nothing playing, no show about to start), FPP\'s audio and FPPD restart for a few seconds ' +
-                'and the EQ on air then is saved in FPP. It never interrupts anything that\'s playing, and if FPP isn\'t idle within 12 hours it lapses. ' +
-                'Any pick you make before then is the one saved.' +
+            c.innerHTML = '<b>Saving after the show.</b> ' + EQ_AFTER_NOTE + ' The EQ on air then is what\'s saved.' +
+                (eq.applyWaitWhy ? ' <span class="text-body-secondary">Waiting now: ' + esc(eq.applyWaitWhy) + '.</span>' : '') +
                 ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-outline-secondary" data-eq-confirm="cancel">OK</button>' +
                 '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="unafter">Don\'t save after the show</button></div>';
@@ -1894,9 +1898,7 @@
             // interrupts anything. A Stop is forgotten by the restart.
             c.innerHTML = '<b>Something is playing' + (eq.playingName ? ' (' + esc(eq.playingName) + ')' : '') + '.</b> Save &amp; Apply restarts FPP\'s audio and FPPD. ' +
                 '<b>Now</b>: the music stops for a few seconds, then FPP starts the scheduled playlist again from the top. ' +
-                '<b>After the show</b>: it waits until FPP is idle, with nothing playing and no show about to start, then saves by itself ' +
-                '(you don\'t need to stay on this page). It never interrupts anything, so with music playing all night it may not run; ' +
-                'it lapses after 12 hours.' +
+                '<b>After the show</b>: ' + EQ_AFTER_NOTE.replace('<b>This restarts', '<b>it restarts') +
                 ' <div class="mt-2 d-flex flex-wrap gap-2"><button type="button" class="btn btn-sm btn-warning" data-eq-confirm="after">Save &amp; Apply after the show</button>' +
                 '<button type="button" class="btn btn-sm btn-outline-danger" data-eq-confirm="applynow">Save &amp; Apply now (interrupts the music)</button>' +
                 '<button type="button" class="btn btn-sm btn-link" data-eq-confirm="cancel">Cancel</button></div>';
@@ -2111,8 +2113,12 @@
                 if (eq.applyAfterShow && !eq.showRunning && (eq.pendTick = (eq.pendTick || 0) + 1) % 5 === 0) {
                     api('GET', 'eq').then(function (j) {
                         eq.applyAfterShow = !!j.applyAfterShow;
+                        eq.applyLapsed = !!j.applyLapsed;
+                        eq.applyWaitWhy = j.applyWaitWhy || '';
                         if (j.fppGains) { eq.fppGains = j.fppGains.slice(); }
-                        if (!eq.applyAfterShow && eq.on && !eqNeedsFpp()) { toast('The EQ was saved in FPP after the show.'); }
+                        if (!eq.applyAfterShow && eq.applyLapsed) {
+                            toast('Save &amp; Apply after the show lapsed: FPP wasn\'t idle outside a scheduled show\'s time within 12 hours. Press Save &amp; Apply again if you still want it.', false);
+                        } else if (!eq.applyAfterShow && eq.on && !eqNeedsFpp()) { toast('The EQ was saved in FPP after the show.'); }
                         renderEq();
                     }).catch(function () { /* next time */ });
                 }

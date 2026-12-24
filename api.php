@@ -1519,7 +1519,9 @@ function AudioLevelerEqState()
     $d = AudioLevelerEqData();
     $out = array('status' => 'OK', 'supported' => AudioLevelerEqSupported(), 'on' => $d['on'], 'gains' => $d['gains'],
         'preset' => $d['preset'], 'presets' => $d['presets'], 'custom' => $d['custom'], 'fppGains' => isset($d['fppGains']) ? $d['fppGains'] : null,
-        'applyAfterShow' => !empty($d['applyAfterShow']) && time() - intval($d['applyAfterShow']) <= AUDIOLEVELER_EQ_AFTER_SHOW_HOURS * 3600, 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
+        'applyAfterShow' => !empty($d['applyAfterShow']) && time() - intval($d['applyAfterShow']) <= AUDIOLEVELER_EQ_AFTER_SHOW_HOURS * 3600,
+        'applyLapsed' => !empty($d['applyLapsed']) || (!empty($d['applyAfterShow']) && time() - intval($d['applyAfterShow']) > AUDIOLEVELER_EQ_AFTER_SHOW_HOURS * 3600),
+        'applyWaitWhy' => !empty($d['applyAfterShow']) && isset($d['applyWaitWhy']) ? $d['applyWaitWhy'] : '', 'backend' => AudioLevelerMediaBackend(), 'kfmt' => is_dir(AudioLevelerPluginsDir() . '/fpp-kfmt'));
     if (!$out['supported']) {
         return json($out);
     }
@@ -1563,7 +1565,10 @@ define('AUDIOLEVELER_EQ_AFTER_SHOW_HOURS', 12);
 
 // $allowPlaying: the operator chose to interrupt what's playing (Save &
 // Apply now). A scheduled show about to start still blocks it.
-function AudioLevelerEqRestartBlocker($st, $allowPlaying = false)
+// $unattended: nobody is pressing a button for this restart (the after-show
+// save, from the playlist-stop callback), so it also waits while any
+// scheduled playlist's time window is open: a restart then would start it again.
+function AudioLevelerEqRestartBlocker($st, $allowPlaying = false, $unattended = false)
 {
     if ($st === null) {
         return 'FPPD isn\'t running, so FPP\'s audio can\'t be changed right now.';
@@ -1574,6 +1579,44 @@ function AudioLevelerEqRestartBlocker($st, $allowPlaying = false)
     $next = isset($st['scheduler']['nextPlaylist']['scheduledStartTime']) ? intval($st['scheduler']['nextPlaylist']['scheduledStartTime']) : 0;
     if ($next > 0 && $next - time() < AUDIOLEVELER_EQ_RESTART_SECONDS) {
         return 'A scheduled show starts at ' . date('g:i a', $next) . '. This restarts FPP\'s audio and FPPD, so it waits until after the show.';
+    }
+    if ($unattended) {
+        $win = AudioLevelerEqScheduleWindow();
+        if ($win === null) {
+            return 'FPP\'s schedule couldn\'t be read';
+        }
+        if ($win !== '') {
+            return 'the schedule still has ' . $win . ' in its time window, and a restart would start it again';
+        }
+    }
+    return '';
+}
+
+// A scheduled playlist whose time window covers now (or opens within the
+// restart margin), as "Name (until 10:00 PM)". fppd keeps the shows it has
+// already run only in memory (Scheduler m_ranItems), so after a restart it
+// starts any playlist still inside its window again, even one that finished
+// early or was stopped by hand. status nextPlaylist and /api/fppd/schedule
+// leave out shows that already ran; /api/fppd/schedule/range works from the
+// schedule itself. '' none; null the schedule couldn't be read.
+function AudioLevelerEqScheduleWindow()
+{
+    $now = time();
+    list($code, $j) = AudioLevelerFppApi('GET', 'fppd/schedule/range?start=' . $now . '&end=' . ($now + AUDIOLEVELER_EQ_RESTART_SECONDS));
+    if ($code !== 200 || !is_array($j) || !isset($j['schedule']['items']) || !is_array($j['schedule']['items'])) {
+        return null;
+    }
+    foreach ($j['schedule']['items'] as $it) {
+        $type = isset($it['type']) ? $it['type'] : '';
+        if (empty($it['enabled']) || ($type !== 'playlist' && $type !== 'sequence')) {
+            continue;
+        }
+        $end = isset($it['endTime']) ? intval($it['endTime']) : 0;
+        $start = isset($it['startTime']) ? intval($it['startTime']) : 0;
+        if ($end > $now && $start < $now + AUDIOLEVELER_EQ_RESTART_SECONDS) {
+            $name = isset($it['args'][0]) ? (string) $it['args'][0] : 'A scheduled playlist';
+            return $name . ' (until ' . date('g:i a', $end) . ')';
+        }
     }
     return '';
 }
@@ -1917,11 +1960,13 @@ function AudioLevelerEqSave()
 // reboots unless it is applied (src/boot/FPPINIT_Audio.cpp skips
 // regeneration while the cached config matches), so saving the group alone
 // would not survive a reboot. Refused while anything plays or a scheduled
-// show is due.
+// show is due, unless {"force": true} ("Save & Apply now": the operator
+// chose to interrupt what's playing; a show about to start still blocks it).
 //   body {"after": true}: the operator asks for it to happen once the show is
-//   over. Nothing restarts now: the plugin's playlist-stop callback runs it
-//   (bin/eq_apply_after.sh, detached) when FPP is idle with no scheduled
-//   show due, after which it's done. {"after": false} cancels the request.
+//   over. Nothing restarts now: bin/eq_apply_after.sh (started by the
+//   playlist-stop and fppd-startup callbacks, detached) asks once a minute
+//   and it runs when FPP is idle and no scheduled playlist's time window is
+//   open; after 12 hours it lapses. {"after": false} cancels the request.
 function AudioLevelerEqApply()
 {
     global $settings;
@@ -1934,10 +1979,11 @@ function AudioLevelerEqApply()
                 return AudioLevelerError(409, 'The EQ isn\'t live.');
             }
             if (!empty($body['after'])) {
-                // Runs from the playlist-stop callback once FPP is idle with no
-                // show due; it never interrupts anything that's playing.
+                // Runs by itself later (bin/eq_apply_after.sh) once FPP is idle
+                // and no scheduled playlist's window is open, so it never
+                // interrupts or replays a show.
                 $d['applyAfterShow'] = time();
-                unset($d['applyAfterPlaylist']);
+                unset($d['applyAfterPlaylist'], $d['applyWaitWhy'], $d['applyLapsed']);
                 AudioLevelerLog('Audio EQ: Save & Apply asked for after the show. Asked from ' . AudioLevelerCaller());
             } else {
                 unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
@@ -1966,29 +2012,44 @@ function AudioLevelerEqApply()
             $lock = AudioLevelerEqLock();
             try {
                 $d = AudioLevelerEqData();
-                unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
+                unset($d['applyAfterShow'], $d['applyAfterPlaylist'], $d['applyWaitWhy']);
+                $d['applyLapsed'] = time();
                 AudioLevelerSaveEqData($d);
             } finally {
                 AudioLevelerEqUnlock($lock);
             }
-            AudioLevelerLog('Audio EQ: the Save & Apply asked for after the show expired; press it again if still wanted.');
+            AudioLevelerLog('Audio EQ: the Save & Apply asked for after the show lapsed (FPP wasn\'t idle outside a scheduled time window within 12 hours); press it again if still wanted.');
             return json(array('status' => 'OK', 'expired' => true));
         }
-        // Something playing (the next show, off-hours music) or a show due:
-        // it keeps waiting for the next playlist stop. Never interrupts.
+        // Something playing, a show due, or a scheduled playlist's window
+        // still open: it keeps waiting. Never interrupts or replays a show.
         $allowPlaying = false;
     }
-    $why = AudioLevelerEqRestartBlocker($st, $allowPlaying);
+    $why = AudioLevelerEqRestartBlocker($st, $allowPlaying, !empty($body['afterRun']));
     if ($why !== '') {
         if (!empty($body['afterRun'])) {
-            AudioLevelerLog('Audio EQ: Save & Apply after the show still waiting for FPP to be idle (' . $why . ')');
+            // Logged when the reason changes, not once a minute.
+            $d = AudioLevelerEqData();
+            if (!isset($d['applyWaitWhy']) || $d['applyWaitWhy'] !== $why) {
+                AudioLevelerLog('Audio EQ: Save & Apply after the show is waiting: ' . rtrim($why, '.') . '.');
+                $lock = AudioLevelerEqLock();
+                try {
+                    $d = AudioLevelerEqData();
+                    if (!empty($d['applyAfterShow'])) {
+                        $d['applyWaitWhy'] = $why;
+                        AudioLevelerSaveEqData($d);
+                    }
+                } finally {
+                    AudioLevelerEqUnlock($lock);
+                }
+            }
         }
         return AudioLevelerError(409, $why);
     }
     $lock = AudioLevelerEqLock();
     try {
         $d = AudioLevelerEqData();
-        unset($d['applyAfterShow'], $d['applyAfterPlaylist']);
+        unset($d['applyAfterShow'], $d['applyAfterPlaylist'], $d['applyWaitWhy'], $d['applyLapsed']);
         if (!$d['on']) {
             return AudioLevelerError(409, 'The EQ isn\'t live.');
         }

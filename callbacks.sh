@@ -23,6 +23,8 @@ case "$1" in
             # Auto-level (if switched on): songs uploaded while fppd was down.
             "${HERE}/bin/auto_check.sh"
             "${HERE}/bin/preview_cleanup.sh"
+            # A Save & Apply after the show still waiting (after a reboot, say).
+            "${HERE}/bin/eq_apply_after.sh"
         elif [ "$2" = "playlist" ]; then
             # Only when a playlist stops: songs uploaded before or during the
             # show get leveled once it's over. The per-song "playing" calls

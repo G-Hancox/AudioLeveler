@@ -43,7 +43,7 @@
 			},
 			{
 				"kind": "core-settings",
-				"what": "Audio EQ Live: Media Backend to Advanced, FPP's EQ on your card. Live/Off/Save & Apply (now, or once idle) and uninstall restart FPPD; reboot."
+				"what": "Audio EQ Live: Media Backend to Advanced, FPP's EQ on card. Live/Off/Save & Apply (now or later by itself if idle) and uninstall restart FPPD; reboot."
 			},
 			{
 				"kind": "core-settings",
