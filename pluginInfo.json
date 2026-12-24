@@ -2,7 +2,7 @@
 	"repoName": "AudioLeveler",
 	"name": "Audio Leveler",
 	"author": "G-Hancox",
-	"description": "A companion to FPP's Normalize (10.4+): shows each song's loudness, peaks and clipping, sets Background levels, levels new uploads automatically, adds a limiter, fixes MP3s that play 25 ms late, tidies Title/Artist, previews songs, and fronts FPP's own EQ (switches FPP to Advanced audio; reboot). On FPP 10.0-10.3 it levels files itself, with backups. Runs only on this device.",
+	"description": "Evens out your show's song volumes: see each song's loudness and clipping, level new uploads automatically, fix MP3s that start late, and tune the sound with FPP's EQ.",
 	"homeURL": "https://github.com/G-Hancox/AudioLeveler",
 	"srcURL": "https://github.com/G-Hancox/AudioLeveler.git",
 	"bugURL": "https://github.com/G-Hancox/AudioLeveler/issues",
